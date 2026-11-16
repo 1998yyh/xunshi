@@ -117,7 +117,7 @@ export function useSignals(onScanCompleted?: () => void) {
   // 查询日期与 URL 双向同步，使刷新、分享和浏览器前进后退保持同一日期。
   watch(() => route.query.date, (value) => {
     if (typeof value !== 'string') return
-    if (!isRecentScanDate(value, today)) { void selectDate(history.value[0]?.date ?? today); return }
+    if (!isRecentScanDate(value, today)) { void selectDate(today); return }
     if (value !== date.value) void loadDate(value)
   })
   void (async () => {
@@ -126,7 +126,8 @@ export function useSignals(onScanCompleted?: () => void) {
     if (historyController.signal.aborted || initialRevision !== revision) return
     if (typeof route.query.run === 'string') { await resume(route.query.run); return }
     const recentDate = typeof route.query.date === 'string' && isRecentScanDate(route.query.date, today)
-    if (!recentDate) date.value = history.value[0]?.date ?? today
+    // 普通进入始终查询上海当天，历史缓存仅供手动选择。
+    if (!recentDate) date.value = today
     await loadDate(date.value)
     if (route.query.date && !recentDate) updateUrl()
   })()
