@@ -4,7 +4,7 @@
 
 ## 2026-12-01 — 新增个股 B/S 信号区间查询
 
-- 分支：前端 `feature/stock-signal-status`；配套后端 `feature/stock-signal-status`（提交 `6eefe59`，已完成提交并推送，临时隔离 worktree `/tmp/tuanzi-server-stock-status` 及残留产物已清理）。
+- 分支：前端 `feature/stock-signal-status`；配套后端 `feature/stock-signal-status`（提交 `6eefe59`，已通过 PR #28 合入 `origin/main`；临时隔离 worktree `/tmp/tuanzi-server-stock-status` 及残留产物已清理）。
 - 背景与目标：用户希望输入股票名称或代码后，直接得知该股当前处于 B 区间（尚未出现 S）还是已进入 S 区间及已 S 多少天，并可查看近期 B/S 节奏。
 - 具体变更及文件：
   - 前端路由与导航：`src/router.ts` 新增 `/lookup` 路由；`src/components/layout/AppShell.vue` 主导航新增「个股查询」；`src/components/signals/SignalTable.vue` 股票名称支持跳转 `/lookup?code=...`；`src/style.css` 调整窄屏三项导航间距避免折行。
@@ -16,8 +16,19 @@
 - 验证方式与实际结果：
   - 前端：`pnpm test`（8 项单测全部通过）、`pnpm lint`（0 警告 0 错误）、`pnpm build`（`vue-tsc` + Vite 构建通过）、`node --check tests/browser.mjs` 通过、`git diff --check` 通过。按用户明确要求不额外下载 Chromium，本次跳过 `pnpm test:browser` 浏览器自动化测试。
   - 后端：股票专项 Jest 13 套件 / 155 项通过、全量 Jest 78 套件 / 920 项通过、`pnpm typecheck`、`pnpm lint`、`pnpm build`、`git diff --check` 均通过；并对编译后 `StockStatusService` 执行只读实测（贵州茅台 600519 为 B 区间 50 天、浦发银行 600000 已 S 1 天、华电辽能 600396 已 S 77 天），未触发生产扫描或改动真实观察池。
-- 兼容性、迁移与操作步骤：无新增依赖、环境变量或数据库迁移。上线须先发布配套后端（提供 `/api/stock-signals/stocks` 与 `/api/stock-signals/status`），再发布本前端；旧后端未上线前仅影响新增的 `/lookup` 页面，不影响原有筛选与观察池。前后端功能分支已提交并推送，待通过 PR 合入 `main` 后发布。
+- 兼容性、迁移与操作步骤：无新增依赖、环境变量或数据库迁移。上线须先发布配套后端（提供 `/api/stock-signals/stocks` 与 `/api/stock-signals/status`），再发布本前端；旧后端未上线前仅影响新增的 `/lookup` 页面，不影响原有筛选与观察池。后端 PR #28 已合入 `main`，前端已合并最新 `origin/main` 解决文档冲突待通过 PR 合入。
 - 风险与回退方式：单股实时查询依赖新浪财经 `upbs` 源站可用性与历史返回范围，异常时返回 503 并支持重试；天数按自然日而非交易日计数，页面已明确标注。回退可撤销前后端本分支提交或切换旧版本发布，无需数据回滚。
+
+## 2026-11-16 — 时间筛选默认选择当日
+
+- 分支：`feature/default-today-filter`。
+- 背景与目标：用户要求每次进入时间筛选默认选择当天，避免历史缓存将查询日期自动切换到最近一次已扫描日。
+- 具体变更及文件：`src/composables/useSignals.ts` 将普通进入和无效日期链接的回退日期统一为上海时区今天；保留有效日期链接、手动历史选择及扫描任务恢复。`tests/browser.mjs` 补充当天无缓存、刷新、离开历史查询再进入、历史链接刷新及过期书签的隔离回归；`README.md`、`docs/sina-signals-migration.md` 同步日期规则。
+- 影响范围：仅前端默认查询日期与无效日期归一；继续只读查询缓存，不自动创建扫描，不改后端、观察池数据与近 30 天限制。
+- 验证方式与实际结果：新增浏览器用例先复现旧逻辑选择昨天的断言失败；修改后 `pnpm test`（7 项）、`pnpm lint`、`pnpm build`、`pnpm test:browser` 完整隔离回归均通过。测试环境已安装锁定依赖及匹配的 Chromium；隔离回归未访问生产接口，发布后的只读线上验收见下条。
+- 发布与验收：功能提交 `2c8a7b3` 已推送 `main`，[Actions 43870940754](https://github.com/1998yyh/xunshi/actions/runs/43870940754) 部署成功；服务器入口指向 `/var/www/xunshi-releases/43870940754-1-2c8a7b350d1312e5b21731fbdc027dacd01d84f3`，页面 HTTP 200。线上无登录浏览器首次进入及刷新均选中上海日期 `2026-11-16`，两次结果查询均使用当天，运行时错误与写请求均为 0；未发起真实扫描或修改真实观察池。
+- 兼容性、迁移与操作步骤：不适用，无接口、数据结构、配置、依赖或数据库迁移。用户已授权提交、合并、推送，并完成自动部署。未创建额外 worktree 或临时项目目录；功能任务分支已清理，发布记录使用 `doc/default-today-release` 分支补齐。
+- 风险与回退方式：当天尚未扫描时显示未扫描，周末或节假日也不自动回退历史日期；带有效日期或扫描任务的链接继续按指定日期打开。恢复本次默认日期逻辑及对应测试、文档即可回退，无需恢复数据。
 
 
 

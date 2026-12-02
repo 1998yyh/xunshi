@@ -110,6 +110,7 @@ try {
   ]
   const defaultHistory = [{ date: '2026-09-10', found: 2 }, { date: '2026-09-09', found: 0 }, { date: '2026-08-12', found: 1 }, { date: '2026-08-11', found: 99 }]
   let historyEntries = defaultHistory
+  let todayUnscanned = false
   const seen = []
   const run = (status) => ({ id: 'test-run', queryDate: '2026-09-10', status, total: 2, checked: status === 'done' ? 2 : 1, found: 2, failedCodes: [], updatedAt: '2026-09-10T07:00:00Z' })
   const results = (date) => ({ date, items: date === '2026-09-09' ? [] : manyRows ?? [one, two], found: date === '2026-09-09' ? 0 : manyRows?.length ?? 2, checked: manyRows?.length ?? 2, total: manyRows?.length ?? 2, failedCodes: [], scannedAt: '2026-09-10T07:00:00Z' })
@@ -173,6 +174,7 @@ try {
     }
     if (path === '/stock-signals') {
       const date = url.searchParams.get('date'); seen.push(date)
+      if (todayUnscanned && date === '2026-09-10') return reply({ message: '尚未扫描' }, 404)
       if (date === '2026-09-08') await new Promise((resolve) => setTimeout(resolve, 300))
       if (date === '2026-09-07') return reply({ message: '尚未扫描' }, 404)
       if (date === '2026-09-04') return reply({ message: '数据源暂不可用' }, 503)
@@ -291,7 +293,7 @@ try {
   await page.getByRole('button', { name: '收起 测试甲 的概念板块', exact: true }).click()
   await page.setViewportSize({ width: 1440, height: 1050 })
   console.log('✓ 行业层级、概念展开、空概念、非阻塞加载、接口失败降级及重试')
-  assert.equal(await page.getByLabel('信号日期').inputValue(), '2026-09-10', '默认选择最新缓存日期')
+  assert.equal(await page.getByLabel('信号日期').inputValue(), '2026-09-10', '默认选择上海当天')
   // 组件库控件的真实菜单、键盘和窄屏布局，避免回退到浏览器原生选择器。
   assert.equal(await page.locator('select, input[type=date]').count(), 0)
   for (const width of [1440, 390]) {
@@ -323,9 +325,35 @@ try {
   await page.screenshot({ path: 'results/ui-date-picker.png' })
   await page.keyboard.press('Escape')
   console.log('✓ 组件库下拉菜单、箭头居中、边距、Escape 关闭、日历及桌面/手机布局')
+  historyEntries = defaultHistory.filter((item) => item.date !== '2026-09-10')
+  todayUnscanned = true
+  const beforeDefaultToday = seen.length
+  const initialDateQuery = page.waitForResponse((response) => new URL(response.url()).pathname.endsWith('/stock-signals'))
+  await page.goto(base)
+  await initialDateQuery
+  assert.equal(await page.getByLabel('信号日期').inputValue(), '2026-09-10', '当天尚未扫描时仍默认今天，不自动选择最近缓存')
+  await page.getByRole('heading', { name: '该日期尚未扫描' }).waitFor()
+  assert.deepEqual(seen.slice(beforeDefaultToday), ['2026-09-10'], '首次进入只查询当天，不自动回退历史日期')
+  await page.reload()
+  await page.getByRole('heading', { name: '该日期尚未扫描' }).waitFor()
+  assert.equal(await page.getByLabel('信号日期').inputValue(), '2026-09-10', '刷新默认当天')
+  await page.locator('.history-select').click()
+  await page.getByRole('option', { name: '2026-09-09 · B 0 只', exact: true }).click()
+  await page.getByRole('heading', { name: '当日没有命中 B 信号' }).waitFor()
+  await page.reload()
+  await page.getByRole('heading', { name: '当日没有命中 B 信号' }).waitFor()
+  assert.equal(await page.getByLabel('信号日期').inputValue(), '2026-09-09', '明确指定的历史日期链接仍可刷新查看')
+  await page.locator('nav').getByRole('link', { name: '我的观察池', exact: true }).click()
+  await page.waitForURL('**/watchlist')
+  await page.locator('nav').getByRole('link', { name: '信号筛选', exact: true }).click()
+  await page.getByRole('heading', { name: '该日期尚未扫描' }).waitFor()
+  assert.equal(await page.getByLabel('信号日期').inputValue(), '2026-09-10', '离开历史查询再进入筛选页默认当天')
+  assert.equal(posts, 0, '默认当天只查询缓存，不自动创建扫描')
+  todayUnscanned = false
+  console.log('✓ 当天无缓存仍默认今天、刷新与重新进入、手动历史查询和日期链接保留')
   await page.goto(`${base}signals?date=2026-08-11`)
   await page.getByRole('cell', { name: /测试甲.*600519/ }).waitFor()
-  assert.equal(await page.getByLabel('信号日期').inputValue(), '2026-09-10', '过期书签回到最近有效日期')
+  assert.equal(await page.getByLabel('信号日期').inputValue(), '2026-09-10', '过期书签回到今天，即使最近缓存是昨天')
   await page.waitForURL('**/signals?date=2026-09-10')
   assert.equal(seen.includes('2026-08-11'), false, '不请求已过期日期')
   await page.locator('.history-select').click()
