@@ -1,4 +1,26 @@
 export interface Stock { code: string; market: string; name: string }
+export type SignalKind = 'B' | 'S' | 'OTHER'
+export type StockInterval = 'B' | 'S' | 'OTHER' | 'NONE'
+export interface StockSignalEventSummary { date: string; value: string; signal: SignalKind }
+export interface StockSignalEvent extends StockSignalEventSummary { spanDays: number | null }
+export interface StockSignalStatus {
+  stock: Stock
+  asOfDate: string
+  interval: StockInterval
+  currentSignal: SignalKind | null
+  currentSignalValue: string | null
+  currentSignalDate: string | null
+  daysInInterval: number | null
+  latestBDate: string | null
+  latestSDate: string | null
+  previousEvent: StockSignalEventSummary | null
+  previousCycleDays: number | null
+  firstEventDate: string | null
+  totalEvents: number
+  recentEvents: StockSignalEvent[]
+  source: 'sina'
+  fetchedAt: string
+}
 export interface Sector { code: string; name: string; level?: number }
 export interface StockSectors { code: string; industries: Sector[]; concepts: Sector[]; status: 'ready' | 'unavailable'; source: 'eastmoney'; fetchedAt: string | null }
 export interface StockPerformance { code: string; date: string; dayPercent: number | null; sincePercent: number | null; dayReason: string | null; sinceReason: string | null; quoteAsOf: string | null; source: 'eastmoney' | 'tencent'; adjustment: 'qfq'; fetchedAt: string }

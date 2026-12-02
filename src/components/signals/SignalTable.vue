@@ -74,7 +74,14 @@ function toggleSort(column: SignalSortColumn) { sort.value = nextSignalSort(sort
               :disabled="pooled.has(item.code) || busy || (!selected.includes(item.code) && selected.length >= 100)"
               @update:checked="toggle(item.code)"
             />
-          </td><td><strong class="stock-name">{{ item.name || '未命名股票' }}</strong><span class="stock-code">{{ item.code }}</span></td>
+          </td><td>
+            <router-link
+              :to="{ path: '/lookup', query: { code: item.code } }"
+              class="stock-name stock-link"
+            >
+              {{ item.name || '未命名股票' }}
+            </router-link><span class="stock-code">{{ item.code }}</span>
+          </td>
           <StockReturnCells :value="performance.get(item.code)" />
           <StockSectorCells
             :value="sectors.get(item.code)"
@@ -96,6 +103,11 @@ function toggleSort(column: SignalSortColumn) { sort.value = nextSignalSort(sort
 </template>
 
 <style scoped>
+.stock-link:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}
+
 @media (max-width: 800px) {
   .data-table,
   tbody {

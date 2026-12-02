@@ -2,6 +2,23 @@
 
 每个任务的记录包含背景与目标、分支、具体变更及文件、影响范围、验证结果、风险与回退方式；涉及兼容性、迁移或操作步骤时一并说明。按日期倒序维护，同一任务的后续修改更新对应记录。
 
+## 2026-12-01 — 新增个股 B/S 信号区间查询
+
+- 分支：前端 `feature/stock-signal-status`；配套后端 `feature/stock-signal-status`（提交 `6eefe59`，已完成提交并推送，临时隔离 worktree `/tmp/tuanzi-server-stock-status` 及残留产物已清理）。
+- 背景与目标：用户希望输入股票名称或代码后，直接得知该股当前处于 B 区间（尚未出现 S）还是已进入 S 区间及已 S 多少天，并可查看近期 B/S 节奏。
+- 具体变更及文件：
+  - 前端路由与导航：`src/router.ts` 新增 `/lookup` 路由；`src/components/layout/AppShell.vue` 主导航新增「个股查询」；`src/components/signals/SignalTable.vue` 股票名称支持跳转 `/lookup?code=...`；`src/style.css` 调整窄屏三项导航间距避免折行。
+  - 前端接口、领域与状态：`src/types.ts`、`src/lib/api.ts` 新增股票搜索与单股区间状态契约；`src/lib/domain.ts` 扩展 `safeRedirect` 允许 `/lookup` 并新增 `describeStockInterval`、`signalLabel`；`src/composables/useStockLookup.ts` 实现防抖候选搜索、单股查询/刷新、`AbortController` 取消与代际防竞态、URL 同步和会话内最近查询记录。
+  - 前端组件与页面：新增 `src/pages/StockLookupPage.vue` 及 `src/components/lookup/` 下的 `StockLookupWorkspace.vue`、`StockSearchBar.vue`、`StockStatusHero.vue`、`StockSignalTimeline.vue`，复用 `useStockSectors` 与 `useStockPerformance` 展示行业/概念和以当前信号日为基准的涨幅，已登录且处于 B 区间时支持以当前 B 信号日一键加入观察池；保持深蓝/冷灰/暖棕红视觉，无绿色。
+  - 测试与文档：`tests/domain.test.ts` 新增 `/lookup` 回跳与 B/S/非标准/无记录区间文案单测；`tests/browser.mjs` 更新导航断言并补充个股查询回归脚本（已做语法检查）；同步更新 `README.md`、`docs/sina-signals-migration.md` 和本记录。
+  - 配套后端（`/tmp/tuanzi-server-stock-status`）：新增 `src/stock-signals/dto/query-stocks.dto.ts`、`dto/query-stock-status.dto.ts`、`stock-status.service.ts`、`stock-status.controller.ts`，注册至 `stock-signals.module.ts`；新增 `test/stock-signals/stock-status.service.spec.ts`、`stock-status.controller.spec.ts` 及实现说明 `docs/plans/2026-12-01-stock-signal-status-impl.md`。原 `../tuanzi-server-base` 主目录未提交改动保持不变。
+- 影响范围：新增公开只读单股搜索与区间查询能力，不改变原按日筛选、全市场扫描、观察池判定规则及身份隔离机制，不写入数据库或修改观察池。持续天数按上海时区自然日计算（当日触发为 0 天），非标准信号值（如 `2`）如实标为 `OTHER` 不伪装成 B 或 S。
+- 验证方式与实际结果：
+  - 前端：`pnpm test`（8 项单测全部通过）、`pnpm lint`（0 警告 0 错误）、`pnpm build`（`vue-tsc` + Vite 构建通过）、`node --check tests/browser.mjs` 通过、`git diff --check` 通过。按用户明确要求不额外下载 Chromium，本次跳过 `pnpm test:browser` 浏览器自动化测试。
+  - 后端：股票专项 Jest 13 套件 / 155 项通过、全量 Jest 78 套件 / 920 项通过、`pnpm typecheck`、`pnpm lint`、`pnpm build`、`git diff --check` 均通过；并对编译后 `StockStatusService` 执行只读实测（贵州茅台 600519 为 B 区间 50 天、浦发银行 600000 已 S 1 天、华电辽能 600396 已 S 77 天），未触发生产扫描或改动真实观察池。
+- 兼容性、迁移与操作步骤：无新增依赖、环境变量或数据库迁移。上线须先发布配套后端（提供 `/api/stock-signals/stocks` 与 `/api/stock-signals/status`），再发布本前端；旧后端未上线前仅影响新增的 `/lookup` 页面，不影响原有筛选与观察池。前后端功能分支已提交并推送，待通过 PR 合入 `main` 后发布。
+- 风险与回退方式：单股实时查询依赖新浪财经 `upbs` 源站可用性与历史返回范围，异常时返回 503 并支持重试；天数按自然日而非交易日计数，页面已明确标注。回退可撤销前后端本分支提交或切换旧版本发布，无需数据回滚。
+
 
 
 

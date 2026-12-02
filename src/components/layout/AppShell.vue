@@ -26,6 +26,9 @@ async function logout() { try { await auth.logout(); await router.push('/signals
         <router-link to="/signals">
           <UiIcon name="signals" /><span>信号筛选</span>
         </router-link>
+        <router-link to="/lookup">
+          <UiIcon name="search" /><span>个股查询</span>
+        </router-link>
         <router-link to="/watchlist">
           <UiIcon name="pool" /><span>我的观察池</span>
         </router-link>
