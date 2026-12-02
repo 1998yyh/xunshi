@@ -1,8 +1,8 @@
 import test from 'node:test'
 import { sortSignalRows, nextSignalSort, signalSortOrder, type SignalSort } from '../src/lib/signal-sort.ts'
-import type { StockPerformance, StockSectors } from '../src/types.ts'
+import type { StockPerformance, StockSectors, StockSignalStatus } from '../src/types.ts'
 import assert from 'node:assert/strict'
-import { chinaToday, validDate, isRecentScanDate, parseCodes, safeRedirect } from '../src/lib/domain.ts'
+import { chinaToday, validDate, isRecentScanDate, parseCodes, safeRedirect, describeStockInterval, signalLabel } from '../src/lib/domain.ts'
 
 test('上海跨日与合法日期校验', () => {
   assert.equal(chinaToday(new Date('2026-10-25T16:30:00Z')), '2026-10-26')
@@ -15,8 +15,9 @@ test('批量代码支持中文分隔符并拒绝空值、非法格式和超限',
   assert.throws(() => parseCodes('123,abc'), /六位/)
   assert.throws(() => parseCodes(Array.from({ length: 501 }, (_, i) => String(i).padStart(6, '0')).join(',')), /500/)
 })
-test('登录回跳只允许两个业务页面，拦截外部网址与登录循环', () => {
+test('登录回跳只允许三个业务页面，拦截外部网址与登录循环', () => {
   assert.equal(safeRedirect('/signals?date=2026-09-10'), '/signals?date=2026-09-10')
+  assert.equal(safeRedirect('/lookup?code=600519'), '/lookup?code=600519')
   assert.equal(safeRedirect('/watchlist'), '/watchlist')
   for (const value of ['https://example.com', '//example.com', '/\\example.com', '/login', '/unknown', null, ['/watchlist']]) assert.equal(safeRedirect(value), '/signals')
 })
@@ -85,4 +86,61 @@ test('历史扫描只包含今天在内的近 30 个自然日，跨月跨年及�
   assert.equal(isRecentScanDate('2024-02-01', '2024-03-01'), true)
   assert.equal(isRecentScanDate('2024-01-31', '2024-03-01'), false)
   assert.equal(isRecentScanDate('2024-02-29', '2024-03-01'), true)
+})
+
+test('单股信号区间文案覆盖 B/S 多日、当日触发、非标准信号与无历史记录', () => {
+  const baseStatus: StockSignalStatus = {
+    stock: { code: '600519', market: 'sh', name: '贵州茅台' },
+    asOfDate: '2026-12-01',
+    interval: 'B',
+    currentSignal: 'B',
+    currentSignalValue: '1',
+    currentSignalDate: '2026-10-12',
+    daysInInterval: 50,
+    latestBDate: '2026-10-12',
+    latestSDate: '2026-09-09',
+    previousEvent: { date: '2026-09-09', value: '0', signal: 'S' },
+    previousCycleDays: 33,
+    firstEventDate: '2023-06-13',
+    totalEvents: 40,
+    recentEvents: [],
+    source: 'sina',
+    fetchedAt: '2026-12-01T08:00:00Z',
+  }
+  const bRunning = describeStockInterval(baseStatus)
+  assert.equal(bRunning.tone, 'b')
+  assert.equal(bRunning.headline, 'B 区间已持续 50 天，尚未出现 S')
+  assert.match(bRunning.detail, /2026-10-12.*2026-12-01.*2026-09-09/)
+
+  assert.equal(describeStockInterval({ ...baseStatus, daysInInterval: 0 }).headline, '今日出现 B，尚未出现 S')
+
+  const sStatus = describeStockInterval({
+    ...baseStatus,
+    interval: 'S',
+    currentSignal: 'S',
+    currentSignalValue: '0',
+    currentSignalDate: '2026-11-30',
+    daysInInterval: 1,
+    latestBDate: '2026-09-30',
+    latestSDate: '2026-11-30',
+    previousEvent: { date: '2026-09-30', value: '1', signal: 'B' },
+    previousCycleDays: 61,
+  })
+  assert.equal(sStatus.tone, 's')
+  assert.equal(sStatus.headline, '已 S 1 天')
+  assert.match(sStatus.detail, /2026-11-30.*2026-09-30.*61 天/)
+
+  assert.equal(describeStockInterval({ ...baseStatus, interval: 'S', currentSignal: 'S', currentSignalValue: '0', daysInInterval: 0 }).headline, '今日已触发 S')
+
+  const other = describeStockInterval({ ...baseStatus, interval: 'OTHER', currentSignal: 'OTHER', currentSignalValue: '2', daysInInterval: 3 })
+  assert.equal(other.tone, 'neutral')
+  assert.match(other.headline, /原始值 2.*3 天/)
+
+  const none = describeStockInterval({ ...baseStatus, interval: 'NONE', currentSignal: null, currentSignalValue: null, currentSignalDate: null, daysInInterval: null })
+  assert.equal(none.tone, 'neutral')
+  assert.match(none.headline, /暂未查到/)
+
+  assert.equal(signalLabel('B', '1'), 'B 信号')
+  assert.equal(signalLabel('S', '0'), 'S 信号')
+  assert.equal(signalLabel('OTHER', '2'), '其他信号（值 2）')
 })

@@ -9,6 +9,8 @@
 | 接口 | 用途 | 权限 |
 | --- | --- | --- |
 | GET /stock-signals/dates | 已完成扫描日期与命中数 | 公开 |
+| GET /stock-signals/stocks?q=茅台&limit=15 | 按名称/代码搜索沪深主板股票清单 | 公开 |
+| GET /stock-signals/status?query=600519&refresh=false | 单只股票当前 B/S 信号区间、持续自然日数与近期历史 | 公开 |
 | GET /stock-signals/sectors?codes=000030,600519 | 当前行业层级与主题概念，每批最多 50 只 | 公开 |
 | GET /stock-signals/performance?date=YYYY-MM-DD&codes=600396,000030 | 筛选当日和该日收盘至今的涨幅，每批最多 50 只 | 公开 |
 | GET /stock-signals?date=YYYY-MM-DD | 日期缓存；404 表示尚未扫描 | 公开 |
@@ -79,3 +81,17 @@
 `GET /stock-signals/dates` 只返回窗口内日期；窗口外的按日结果和终态任务返回 404，扫描请求返回 400。前端日历禁用超期日期，旧书签回到上海时区今天；普通进入也默认今天，有效日期链接与扫描任务恢复保留指定日期。不存在新增接口、DDL、依赖或配置变更。实现位于后端 `codex/scan-history-retention` 分支；本次尚未发布或执行生产数据清理。
 
 首次发布后端会在启动时实际删除过期扫描记录，代码回滚无法恢复已删除数据，恢复需使用数据库备份。后端详细说明：`docs/plans/2026-10-27-scan-history-retention-impl.md`。
+
+## 个股信号区间查询（2026-12-01）
+
+新增两个公开只读接口，不依赖登录、不写入数据库或观察池：
+
+- `GET /stock-signals/stocks?q=<keyword>&limit=<1..30>`：基于后端沪深主板非 ST 股票清单（`STOCK_LIST`）检索候选股票，按代码精确、名称精确、代码前缀、名称前缀、包含匹配排序；支持 `sh`/`sz` 前缀与去除 `XD`/`XR`/`DR` 除权除息前缀的名称匹配。
+- `GET /stock-signals/status?query=<nameOrCode>&refresh=<true|false>`：支持 6 位沪深主板代码（可带 `sh`/`sz` 前缀）或名称（精确匹配及唯一模糊匹配；多只模糊匹配返回 400 提示从候选选择；非主板代码返回 400；未找到返回 404）。复用 `SinaScannerService.fetchHistory` 读取完整历史信号，过滤不晚于上海今天（`asOfDate`）的事件并按日期排序：
+  - 最新信号为 `'1'` → `interval: 'B'`（B 区间，尚未出现 S），返回 `daysInInterval`（上海自然日差值，当日触发为 0）。
+  - 最新信号为 `'0'` → `interval: 'S'`（S 区间，已出现 S），返回已 S 自然日数、`previousEvent`（上一轮 B）及 `previousCycleDays`。
+  - 最新信号为 `'2'` 等非标准值 → `interval: 'OTHER'`，如实返回原始信号值与最近 B/S 日期，不伪装成 B 或 S。
+  - 无可用事件 → `interval: 'NONE'`。
+  - 同时返回最近最多 20 条历史信号记录（倒序含间隔自然日）、`firstEventDate` 与 `totalEvents`。服务端按 `code + asOfDate` 做 60 秒内存缓存并合并并发请求，`refresh=true` 可忽略缓存重新向新浪取数；新浪异常返回 503。
+
+前端新增 `/lookup` 路由及左侧导航「个股查询」，支持 URL `?code=` / `?q=` 双向同步与列表页点击股票名称跳转，异步复用现有板块（`useStockSectors`）与信号日基准涨幅（`useStockPerformance`），已登录且处于 B 区间时可直接以当前 B 信号日加入观察池。须先发布后端新增接口，再发布前端。

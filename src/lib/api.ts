@@ -1,6 +1,8 @@
 import { request } from './http'
-import type { AddResponse, HistoryDate, ScanResponse, ScanRun, Signals, Stock, StockSectors, StockPerformance, WatchItem, WatchlistCheckResponse } from '../types'
+import type { AddResponse, HistoryDate, ScanResponse, ScanRun, Signals, Stock, StockSectors, StockPerformance, StockSignalStatus, WatchItem, WatchlistCheckResponse } from '../types'
 export const stockApi = {
+  searchStocks: (q: string, limit = 15, signal?: AbortSignal) => request<{ items: Stock[] }>(`/stock-signals/stocks?q=${encodeURIComponent(q)}&limit=${limit}`, { signal }),
+  stockStatus: (query: string, refresh = false, signal?: AbortSignal) => request<StockSignalStatus>(`/stock-signals/status?query=${encodeURIComponent(query)}${refresh ? '&refresh=true' : ''}`, { signal }),
   performance: (date: string, codes: string[], signal?: AbortSignal) => request<{ items: StockPerformance[] }>(`/stock-signals/performance?date=${encodeURIComponent(date)}&codes=${encodeURIComponent(codes.join(','))}`, { signal }),
   sectors: (codes: string[], signal?: AbortSignal) => request<{ items: StockSectors[] }>(`/stock-signals/sectors?codes=${encodeURIComponent(codes.join(','))}`, { signal }),
   history: (signal?: AbortSignal) => request<HistoryDate[]>('/stock-signals/dates', { signal }),

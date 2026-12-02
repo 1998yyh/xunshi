@@ -29,6 +29,75 @@ try {
   }
   let denySectors = false
   let denyPerformance = false, performanceGate = null, pendingBaseline = false, useBackup = true, swappedQuotes = false
+  const statusRequests = []
+  let statusRefreshCount = 0
+  const lookupCatalog = [one, two, { code: '600396', market: 'sh', name: '华电辽能' }]
+  const stockStatuses = {
+    [one.code]: () => ({
+      stock: one,
+      asOfDate: '2026-09-10',
+      interval: 'B',
+      currentSignal: 'B',
+      currentSignalValue: '1',
+      currentSignalDate: '2026-08-26',
+      daysInInterval: statusRefreshCount > 0 ? 16 : 15,
+      latestBDate: '2026-08-26',
+      latestSDate: '2026-08-10',
+      previousEvent: { date: '2026-08-10', value: '0', signal: 'S' },
+      previousCycleDays: 16,
+      firstEventDate: '2024-01-05',
+      totalEvents: 24,
+      recentEvents: [
+        { date: '2026-08-26', value: '1', signal: 'B', spanDays: 16 },
+        { date: '2026-08-10', value: '0', signal: 'S', spanDays: 22 },
+        { date: '2026-07-19', value: '1', signal: 'B', spanDays: null },
+      ],
+      source: 'sina',
+      fetchedAt: '2026-09-10T04:00:00Z',
+    }),
+    [two.code]: () => ({
+      stock: two,
+      asOfDate: '2026-09-10',
+      interval: 'S',
+      currentSignal: 'S',
+      currentSignalValue: '0',
+      currentSignalDate: '2026-08-29',
+      daysInInterval: 12,
+      latestBDate: '2026-08-05',
+      latestSDate: '2026-08-29',
+      previousEvent: { date: '2026-08-05', value: '1', signal: 'B' },
+      previousCycleDays: 24,
+      firstEventDate: '2024-02-01',
+      totalEvents: 19,
+      recentEvents: [
+        { date: '2026-08-29', value: '0', signal: 'S', spanDays: 24 },
+        { date: '2026-08-05', value: '1', signal: 'B', spanDays: 15 },
+      ],
+      source: 'sina',
+      fetchedAt: '2026-09-10T04:00:00Z',
+    }),
+    '600396': () => ({
+      stock: { code: '600396', market: 'sh', name: '华电辽能' },
+      asOfDate: '2026-09-10',
+      interval: 'OTHER',
+      currentSignal: 'OTHER',
+      currentSignalValue: '2',
+      currentSignalDate: '2026-09-07',
+      daysInInterval: 3,
+      latestBDate: '2026-07-10',
+      latestSDate: '2026-08-01',
+      previousEvent: { date: '2026-08-01', value: '0', signal: 'S' },
+      previousCycleDays: 37,
+      firstEventDate: '2024-03-01',
+      totalEvents: 12,
+      recentEvents: [
+        { date: '2026-09-07', value: '2', signal: 'OTHER', spanDays: 37 },
+        { date: '2026-08-01', value: '0', signal: 'S', spanDays: 22 },
+      ],
+      source: 'sina',
+      fetchedAt: '2026-09-10T04:00:00Z',
+    }),
+  }
   const performanceRequests = []
   let onPerformanceRequest = () => {}
   let manyRows = null
@@ -65,6 +134,21 @@ try {
     if (expire && !req.headers().authorization?.startsWith('Bearer renewed-')) return reply({ message: 'access expired' }, 401)
     if (path === '/auth/profile') return reply({ id: user, username: user, email: `${user}@test.invalid`, role: 'user' })
     if (path === '/stock-signals/dates') return reply(historyEntries)
+    if (path === '/stock-signals/stocks') {
+      const q = (url.searchParams.get('q') || '').trim().toLowerCase()
+      const items = lookupCatalog.filter((item) => item.code.includes(q.replace(/^(?:sh|sz)/, '')) || item.name.toLowerCase().includes(q))
+      return reply({ items })
+    }
+    if (path === '/stock-signals/status') {
+      const q = (url.searchParams.get('query') || '').trim()
+      const refresh = url.searchParams.get('refresh') === 'true'
+      statusRequests.push({ query: q, refresh })
+      if (refresh) statusRefreshCount++
+      const normalized = q.toLowerCase().replace(/^(?:sh|sz)/, '')
+      const matched = lookupCatalog.find((item) => item.code === normalized || item.name === q)
+      if (!matched) return reply({ message: '未找到匹配的沪深主板股票，请检查名称或输入 6 位代码' }, 404)
+      return reply(stockStatuses[matched.code]())
+    }
     if (path === '/stock-signals/performance') {
       const codes = url.searchParams.get('codes').split(','), date = url.searchParams.get('date')
       performanceRequests.push({ codes, date })
@@ -287,7 +371,7 @@ try {
   console.log('✓ 近 30 天边界、过期书签归一且不请求旧日期、全部过期空态及默认今天')
 
 
-  assert.equal(await page.locator('nav a').count(), 2)
+  assert.equal(await page.locator('nav a').count(), 3)
   await page.getByRole('button', { name: '登录并扫描', exact: true }).click()
   await page.getByRole('heading', { name: '统一登录', exact: true }).waitFor()
   assert.equal(posts, 0)
@@ -600,6 +684,61 @@ try {
   assert.equal(performanceRequests.length - beforePerformanceCancel, 1, '切换到空结果后取消旧报价和刷新计时器')
   assert.equal(await page.locator('.return-cell').count(), 0)
   console.log('✓ 筛选日涨幅、累计正负与零值、失败重试、待收盘、桌面/手机布局、自动刷新及取消')
+
+  // 个股信号区间查询回归：列表跳转、名称候选、B/S/非标准区间、强制刷新、404、入池与身份隔离、桌面/手机布局。
+  authenticatedUser = null
+  pools.alice = []
+  pools.bob = []
+  await page.setViewportSize({ width: 1440, height: 1050 })
+  await page.goto(`${base}signals?date=2026-09-10`)
+  await page.getByRole('link', { name: '测试甲', exact: true }).click()
+  await page.waitForURL('**/lookup?code=600519')
+  await page.getByText('B 区间已持续 15 天，尚未出现 S', { exact: true }).waitFor()
+  await page.getByText('当前处于 B 区间', { exact: true }).waitFor()
+  await page.getByText('食品饮料 / 白酒', { exact: true }).waitFor()
+  await page.getByRole('link', { name: '登录并加入观察池', exact: true }).waitFor()
+  await page.screenshot({ path: 'results/lookup-b-desktop.png', fullPage: true })
+
+  await page.getByRole('button', { name: '刷新信号', exact: true }).click()
+  await page.getByText('B 区间已持续 16 天，尚未出现 S', { exact: true }).waitFor()
+  assert.equal(statusRequests.at(-1).refresh, true, '刷新信号携带 refresh=true')
+
+  const lookupInput = page.getByLabel('股票名称或代码')
+  await lookupInput.fill('测试乙')
+  await page.getByRole('option', { name: /测试乙.*000001/ }).click()
+  await page.waitForURL('**/lookup?code=000001')
+  await page.getByText('已 S 12 天', { exact: true }).waitFor()
+  await page.getByText('当前处于 S 区间', { exact: true }).waitFor()
+  await page.getByText(/上一轮 B 为 2026-08-05（该轮持续 24 天）/).waitFor()
+  await page.screenshot({ path: 'results/lookup-s-desktop.png', fullPage: true })
+
+  await page.setViewportSize({ width: 390, height: 844 })
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), '390px 个股查询页无横向溢出')
+  await page.screenshot({ path: 'results/lookup-s-mobile.png', fullPage: true })
+  await page.setViewportSize({ width: 1440, height: 1050 })
+
+  await lookupInput.fill('华电辽能')
+  await page.getByRole('button', { name: '查询区间', exact: true }).click()
+  await page.getByText(/非标准多空信号（原始值 2），已持续 3 天/).waitFor()
+
+  await lookupInput.fill('未知股票XYZ')
+  await page.getByRole('button', { name: '查询区间', exact: true }).click()
+  await page.getByRole('alert').filter({ hasText: '未找到匹配的沪深主板股票' }).waitFor()
+
+  await page.getByRole('button', { name: /测试甲.*600519/ }).click()
+  await page.getByText('B 区间已持续 16 天，尚未出现 S', { exact: true }).waitFor()
+  await page.getByRole('link', { name: '登录并加入观察池', exact: true }).click()
+  await page.getByRole('heading', { name: '统一登录', exact: true }).waitFor()
+  await login('alice')
+  await page.waitForURL('**/lookup?code=600519')
+  await page.getByRole('button', { name: '加入观察池', exact: true }).click()
+  await page.getByText('已在观察池 · 入池 2026-08-26', { exact: true }).waitFor()
+  assert.equal(pools.alice[0].entrySignalDate, '2026-08-26', '入池依据日采用当前 B 信号日')
+  await page.getByRole('button', { name: '退出', exact: true }).click()
+  await page.goto(`${base}lookup?code=600519`)
+  await page.getByRole('link', { name: '登录并加入观察池', exact: true }).waitFor()
+  console.log('✓ 个股信号区间查询（B/S/非标准/404、候选搜索、刷新、入池、退出隔离及桌面/手机布局）')
+
   assert.deepEqual(errors, [])
   console.log('✓ 扫描失败、空态、窄屏筛选页与运行时检查')
 } catch (error) {
