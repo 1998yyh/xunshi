@@ -9,7 +9,7 @@ let browser, page, releaseRemove, releaseSectors, releasePerformance
 try {
   await server.listen()
   const base = server.resolvedUrls.local[0]
-  browser = await chromium.launch({ headless: true })
+  browser = await chromium.launch({ headless: true, channel: process.env.PLAYWRIGHT_CHANNEL })
   const context = await browser.newContext({ viewport: { width: 1440, height: 1050 }, permissions: ['clipboard-read', 'clipboard-write'] })
   page = await context.newPage()
   page.setDefaultTimeout(10000)
@@ -193,6 +193,46 @@ try {
     if (path === '/stock-signals/scans/test-run') { polls++; if (polls >= 2) applyScannedSignal(user); return reply({ run: run(polls >= 2 ? 'done' : 'running'), ...(polls >= 2 ? { items: [one, two] } : {}) }) }
     if (path === '/stock-signals/scans/failed-run') return reply({ run: run('failed') })
     if (path === '/stock-watchlist' && method === 'GET') { watchlistReads++; return reply({ items: pools[user] }) }
+    if (path === '/stock-watchlist/returns' && method === 'GET') {
+      const requested = (url.searchParams.get('ids') || '').split(',').filter(Boolean)
+      const list = requested.length ? pools[user].filter((item) => requested.includes(item.id)) : pools[user]
+      return reply({
+        items: list.map((item) => {
+          if (item.status === 'triggered' && item.triggeredSignalDate) {
+            return {
+              id: item.id,
+              code: item.code,
+              entrySignalDate: item.entrySignalDate,
+              entryPriceDate: '2026-09-11',
+              entryOpenPrice: 10,
+              exitPriceDate: item.triggeredSignalDate,
+              exitClosePrice: 11.2,
+              exitKind: 's_close',
+              returnPercent: 12,
+              reason: null,
+              source: 'eastmoney',
+              adjustment: 'qfq',
+              fetchedAt: '2026-09-15T07:05:00.000Z',
+            }
+          }
+          return {
+            id: item.id,
+            code: item.code,
+            entrySignalDate: item.entrySignalDate,
+            entryPriceDate: '2026-09-11',
+            entryOpenPrice: 20,
+            exitPriceDate: '2026-09-14',
+            exitClosePrice: 19.3,
+            exitKind: 'latest_close',
+            returnPercent: -3.5,
+            reason: null,
+            source: 'tencent',
+            adjustment: 'qfq',
+            fetchedAt: '2026-09-14T07:05:00.000Z',
+          }
+        }),
+      })
+    }
     if (path === '/stock-watchlist' && method === 'POST') {
       const added = req.postDataJSON().items.map((item) => ({ ...item, id: item.code, status: 'watching', triggeredSignalDate: null }))
       pools[user] = added; return reply({ items: added, added: added.map((item) => item.code), duplicated: [], invalid: [], overflow: [] })
@@ -214,9 +254,12 @@ try {
   })
   await page.route('**/login?**', route => route.fulfill({ contentType: 'text/html; charset=utf-8', body: '<meta charset="utf-8"><h1>统一登录</h1>' }))
   const login = async (name) => {
+    await page.getByRole('heading', { name: '统一登录', exact: true }).waitFor()
     authenticatedUser = name
-    const target = new URL(page.url()).searchParams.get('returnTo') || '/xunshi/signals'
-    await page.goto(new URL(target, base).href)
+    const target = new URL(page.url()).searchParams.get('returnTo')
+    assert.ok(target?.startsWith('/xunshi/'), '统一登录回跳须指向循势')
+    // 模拟主站回跳，在当前测试挂载路径打开相同的业务页及查询参数。
+    await page.goto(new URL(target.slice('/xunshi/'.length), base).href)
   }
   const rowCodes = () => page.locator('.signals-scroll .stock-code').allTextContents()
   const chooseSort = async (label) => {
@@ -531,6 +574,9 @@ try {
   failWatchlistCheck = false
   await page.getByRole('button', { name: '立即检查', exact: true }).click()
   await page.getByRole('cell', { name: '2026-09-15', exact: true }).waitFor()
+  await page.getByRole('columnheader', { name: '距 B 点涨幅', exact: true }).waitFor()
+  await page.getByText('+12.00%', { exact: true }).waitFor()
+  await page.getByText('-3.50%', { exact: true }).waitFor()
   await page.getByRole('status').filter({ hasText: '新增 1 只 S，池内已触发 1 只' }).waitFor()
   await page.getByRole('button', { name: '立即检查', exact: true }).click()
   await page.getByRole('status').filter({ hasText: '新增 0 只 S，池内已触发 1 只' }).waitFor()

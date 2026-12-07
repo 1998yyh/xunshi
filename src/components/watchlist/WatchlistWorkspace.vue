@@ -4,11 +4,13 @@ import UiIcon from '../ui/UiIcon.vue'
 import { computed, shallowRef } from 'vue'
 import { useAuth } from '../../composables/useAuth'
 import { useWatchlist } from '../../composables/useWatchlist'
+import { useWatchlistReturns } from '../../composables/useWatchlistReturns'
 import PageHeader from '../ui/PageHeader.vue'
 import EmptyState from '../ui/EmptyState.vue'
 import WatchlistTable from './WatchlistTable.vue'
 const auth = useAuth()
 const pool = useWatchlist()
+const bReturns = useWatchlistReturns(computed(() => pool.state.items))
 const filter = shallowRef<'all' | 'watching' | 'triggered'>('all')
 const search = shallowRef('')
 const visible = computed(() => pool.state.items.filter((item) => (filter.value === 'all' || item.status === filter.value) && `${item.code} ${item.name}`.toLowerCase().includes(search.value.trim().toLowerCase())))
@@ -76,13 +78,22 @@ const visible = computed(() => pool.state.items.filter((item) => (filter.value =
     </div>
     <section class="panel">
       <div class="section-heading">
-        <div><h2>我的观察清单</h2><p>检查覆盖入池信号日之后的历史 S；交易日 10:00 与 14:50 自动检查。</p></div><NButton
-          size="small"
-          :disabled="pool.state.busy || pool.state.loading || !pool.state.items.length"
-          @click="pool.check"
-        >
-          {{ pool.state.busy ? '处理中…' : '立即检查' }}
-        </NButton>
+        <div><h2>我的观察清单</h2><p>检查覆盖入池信号日之后的历史 S；距 B 点涨幅按 B 后次一交易日开盘至 S 日（或最新已收盘日）收盘计算。</p></div><div class="heading-actions">
+          <NButton
+            v-if="bReturns.failed.value"
+            size="small"
+            quaternary
+            @click="bReturns.retry"
+          >
+            重试涨幅
+          </NButton><NButton
+            size="small"
+            :disabled="pool.state.busy || pool.state.loading || !pool.state.items.length"
+            @click="pool.check"
+          >
+            {{ pool.state.busy ? '处理中…' : '立即检查' }}
+          </NButton>
+        </div>
       </div>
       <div class="watchlist-toolbar">
         <div
@@ -138,6 +149,7 @@ const visible = computed(() => pool.state.items.filter((item) => (filter.value =
         v-else-if="pool.state.items.length"
         :items="visible"
         :busy="pool.state.busy"
+        :returns="bReturns.returns.value"
         @remove="pool.remove"
       />
       <EmptyState
@@ -157,6 +169,12 @@ const visible = computed(() => pool.state.items.filter((item) => (filter.value =
 </template>
 
 <style scoped>
+.heading-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .watchlist-feedback {
   min-block-size: 48px;
 }

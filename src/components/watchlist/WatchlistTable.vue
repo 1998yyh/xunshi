@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { NButton } from 'naive-ui'
 import { shallowRef } from 'vue'
-import type { WatchItem } from '../../types'
+import type { WatchItem, WatchlistReturn } from '../../types'
 import EmptyState from '../ui/EmptyState.vue'
-defineProps<{ items: readonly WatchItem[]; busy: boolean }>()
+import WatchlistReturnCell from './WatchlistReturnCell.vue'
+defineProps<{ items: readonly WatchItem[]; busy: boolean; returns: ReadonlyMap<string, WatchlistReturn> }>()
 const emit = defineEmits<{ remove: [id: string] }>()
 const confirming = shallowRef('')
 function confirm(id: string) { confirming.value = ''; emit('remove', id) }
@@ -16,7 +17,7 @@ function confirm(id: string) { confirming.value = ''; emit('remove', id) }
     <table class="data-table">
       <thead>
         <tr>
-          <th>股票</th><th>入池信号日期</th><th>跟踪状态</th><th>S 信号日期</th><th class="align-right">
+          <th>股票</th><th>入池信号日期</th><th>跟踪状态</th><th>S 信号日期</th><th>距 B 点涨幅</th><th class="align-right">
             操作
           </th>
         </tr>
@@ -42,7 +43,7 @@ function confirm(id: string) { confirming.value = ''; emit('remove', id) }
             :class="{ 'danger-text': item.status === 'triggered' }"
           >
             {{ item.triggeredSignalDate || '—' }}
-          </td><td class="align-right">
+          </td><WatchlistReturnCell :value="returns.get(item.id)" /><td class="align-right">
             <div class="row-actions">
               <span
                 class="confirm-actions"

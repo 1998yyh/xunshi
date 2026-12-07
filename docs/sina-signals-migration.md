@@ -17,6 +17,7 @@
 | POST /stock-signals/scans | 不带 codes 为全市场异步任务，带 codes 为同步结果 | JWT |
 | GET /stock-signals/scans/:id | 任务进度，done 时附结果 | 公开 |
 | GET /stock-watchlist | 当前用户清单 | JWT |
+| GET /stock-watchlist/returns?ids=uuid1,uuid2 | 观察池条目距离 B 点次日开盘价的区间涨幅，每批最多 50 条 | JWT |
 | POST /stock-watchlist | 批量入池，返回 added / invalid / duplicated / overflow | JWT |
 | POST /stock-watchlist/check | 手动检查并返回完整清单 | JWT |
 | DELETE /stock-watchlist/:id | 删除本人条目 | JWT |
@@ -95,3 +96,14 @@
   - 同时返回最近最多 20 条历史信号记录（倒序含间隔自然日）、`firstEventDate` 与 `totalEvents`。服务端按 `code + asOfDate` 做 60 秒内存缓存并合并并发请求，`refresh=true` 可忽略缓存重新向新浪取数；新浪异常返回 503。
 
 前端新增 `/lookup` 路由及左侧导航「个股查询」，支持 URL `?code=` / `?q=` 双向同步与列表页点击股票名称跳转，异步复用现有板块（`useStockSectors`）与信号日基准涨幅（`useStockPerformance`），已登录且处于 B 区间时可直接以当前 B 信号日加入观察池。须先发布后端新增接口，再发布前端。
+
+## 观察池距 B 点涨幅（2026-12-04）
+
+观察池列表新增「距 B 点涨幅」列，按前复权日线计算每只股票自 B 点之后首个交易日开盘价起的区间涨幅：
+
+- 起点价格：入池信号日期（`entrySignalDate`）之后的第一个交易日前复权开盘价；若尚未进入下一个交易日，返回 `待次日开盘`。
+- 终点价格：
+  - 已触发 S（`status='triggered'`）：取 S 信号日（`triggeredSignalDate`）前复权收盘价；若 S 日为上海当天且尚未收盘（15:00 前），返回 `S日未收盘`；若该日无行情，返回 `无S日收盘价`。
+  - 持续观察（`status='watching'`）：上海当天 15:00 后已收盘取当日收盘价，未收盘取前一交易日收盘价；若 B 点次一交易日即为今天且尚未收盘，返回 `待今日收盘`。
+- 数据源与降级：复用 `StockPerformanceService` 的东方财富优先、腾讯 `qfqday` 备用与 4 路并发限制；单股不混用来源，缺失不填零。
+- 接口与隔离：新增 `GET /stock-watchlist/returns?ids=...`（JWT 鉴权，仅过滤当前用户自己的观察池条目，每批最多 50 条）。前端 `useWatchlistReturns` 按每批 10 条、最多 2 路并发异步加载，不阻塞观察池列表与操作，切换账号或卸载时自动清空并取消旧请求。须先发布配套后端，再发布本前端。

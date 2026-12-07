@@ -2,6 +2,29 @@
 
 每个任务的记录包含背景与目标、分支、具体变更及文件、影响范围、验证结果、风险与回退方式；涉及兼容性、迁移或操作步骤时一并说明。按日期倒序维护，同一任务的后续修改更新对应记录。
 
+## 2026-12-07 — 观察池距 B 点涨幅发布前验证
+
+- 分支为 `feature/watchlist-b-point-return`。核对前端涨幅列与服务端接口，确认代码可以按后端、前端的顺序发布。后端在恢复的原 worktree 内重新实现并提交为 `75ad058`。以下保留 12 月 4 日的原始开发记录。
+- `tests/browser.mjs` 的统一登录测试现在等待主站模拟页就绪，并将业务回跳地址映射到测试挂载路径，保留个股代码等查询参数。测试支持通过 `PLAYWRIGHT_CHANNEL=chrome` 使用本机已安装的 Chrome。改动只影响测试，观察池列与接口调用文件见下方 12 月 4 日记录。
+- 验证通过 `pnpm test`（8 项）、`pnpm lint`、`pnpm build`、`git diff --check`。使用系统 Chrome，`pnpm test:browser` 在默认测试路径和 `TEST_DEPLOYMENT=1` 的正式路径配置均通过，覆盖观察池正负涨幅、个股登录回跳、桌面和手机布局。用隔离数据验证，没有写入真实观察池。
+- 兼容性、风险及回退：依赖、配置迁移和数据库迁移均不适用。生产后端当前对新增涨幅接口仍返回 404。先发布后端 `75ad058` 并验收，再发布前端；回退前端可恢复旧静态版本。本次未部署。前后端同名功能分支尚未合入主分支，保留后端 worktree 供合入。
+
+## 2026-12-04 — 观察池新增「距 B 点涨幅」列
+
+- 分支：前端 `feature/watchlist-b-point-return`；配套后端 `feature/watchlist-b-point-return`（隔离 worktree `/tmp/tuanzi-server-watchlist-return`，尚未合并至 `main`，暂保留待审阅与合入；原 `../tuanzi-server-base` 主目录未提交改动保持不变）。
+- 背景与目标：用户希望在观察池表格中增加一列「距 B 点涨幅」，按出现 B 点后首个交易日开盘价至出现 S 点当日收盘价计算涨幅；尚未触发 S 时按当日是否收盘分别采用当日收盘价或前一交易日收盘价。
+- 具体变更及文件：
+  - 前端接口与类型：`src/types.ts` 新增 `WatchlistReturn` 类型；`src/lib/api.ts` 新增 `stockApi.watchlistReturns` 调用 `GET /stock-watchlist/returns?ids=...`。
+  - 前端状态与组件：新增 `src/composables/useWatchlistReturns.ts`（每批 10 条、最多 2 路并发异步加载，带 `AbortController` 取消、会话 `revision` 身份隔离及失败重试）；新增 `src/components/watchlist/WatchlistReturnCell.vue` 展示涨幅、价格区间起止日、来源标注与等待/缺失状态（沿用暖棕红/深蓝/冷灰，无绿色）；更新 `src/components/watchlist/WatchlistTable.vue` 与 `src/components/watchlist/WatchlistWorkspace.vue` 接入「距 B 点涨幅」列与失败重试入口。
+  - 前端测试与文档：`tests/browser.mjs` 补充 `/stock-watchlist/returns` 替身与「距 B 点涨幅」列展示断言；`docs/sina-signals-migration.md` 与本记录同步更新。
+  - 配套后端（`/tmp/tuanzi-server-watchlist-return`）：新增 `src/stock-signals/dto/query-watchlist-returns.dto.ts`；`src/stock-signals/stock-performance.service.ts` 新增 `getWatchlistReturns`（前复权日线，东方财富优先、腾讯 `qfqday` 备用，4 路并发与内存缓存）；`src/stock-signals/watchlist.controller.ts` 新增 `GET /stock-watchlist/returns`（JWT 鉴权且仅过滤当前用户观察池条目）；新增 `test/stock-signals/watchlist-returns.service.spec.ts` 与 `test/stock-signals/watchlist.controller.spec.ts`。
+- 影响范围：仅新增观察池区间涨幅查询与表格列展示，不改变信号筛选、全市场扫描、观察池增删/S 触发判定逻辑及数据库表结构，不写入数据库。
+- 验证方式与实际结果：
+  - 前端：`pnpm test`（8 项单测全部通过）、`pnpm lint`（0 警告 0 错误）、`pnpm build`（`vue-tsc` + Vite 构建通过）、`node --check tests/browser.mjs` 通过、`git diff --check` 通过。运行 `pnpm test:browser` 因本地未安装 Playwright Chromium 可执行文件未能启动浏览器（未额外下载 Chromium）。
+  - 后端：股票专项 Jest 15 套件 / 166 项全部通过（含新增的 `watchlist-returns.service.spec.ts` 与 `watchlist.controller.spec.ts`）、`pnpm typecheck`、`pnpm lint`、`pnpm build`、`git diff --check` 均通过。
+- 兼容性、迁移与操作步骤：无新增依赖、环境变量或数据库迁移。上线须先发布配套后端（提供 `GET /api/stock-watchlist/returns`），再发布本前端；旧后端未上线前该列将降级显示「行情暂不可用」，不影响观察池列表及检查/移除功能。
+- 风险与回退方式：依赖东方财富与腾讯前复权日线可用性，异常时逐条展示「行情暂不可用」并支持重试，不填零；若某股在 S 日停牌无日线则显示「无S日收盘价」。回退可直接撤销前后端 `feature/watchlist-b-point-return` 分支提交，无需数据迁移或回滚。
+
 ## 2026-12-01 — 新增个股 B/S 信号区间查询
 
 - 分支：前端 `feature/stock-signal-status`；配套后端 `feature/stock-signal-status`（提交 `6eefe59`，已通过 PR #28 合入 `origin/main`；临时隔离 worktree `/tmp/tuanzi-server-stock-status` 及残留产物已清理）。
