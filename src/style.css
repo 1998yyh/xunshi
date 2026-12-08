@@ -1019,17 +1019,6 @@ small {
     flex-wrap:wrap;
     gap:12px
   }
-  .watchlist-toolbar {
-    padding:0 20px 20px;
-    flex-wrap:wrap;
-    gap:13px
-  }
-  .watchlist-toolbar .watchlist-search {
-    width:100%
-  }
-  .watchlist-toolbar .filter-tabs {
-    width:100%
-  }
   .filter-tabs .n-button {
     flex:1
   }
@@ -1075,13 +1064,4 @@ small {
 
 @media (max-width: 800px) {
   .stat-card > strong.date-stat { font-size: clamp(12px, 3.5vw, 16px); white-space: nowrap; }
-  .watchlist-scroll .data-table, .watchlist-scroll tbody { display: block; }
-  .watchlist-scroll thead { display: none; }
-  .watchlist-scroll tr { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; padding: 22px; border-bottom: 1px solid var(--line); }
-  .watchlist-scroll td { display: block; padding: 0; border: 0; white-space: normal; }
-  .watchlist-scroll td:first-child { grid-column: 1 / -1; }
-  .watchlist-scroll td[data-label]::before { content: attr(data-label); display: block; font: 10px -apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif; color: var(--muted); margin-bottom: 9px; }
-  .watchlist-scroll td:last-child { align-self: end; }
-  .watchlist-scroll .stock-name { font-size: 15px; }
-  .watchlist-scroll .text-button { font-size: 12px; }
 }

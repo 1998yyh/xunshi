@@ -671,8 +671,35 @@ try {
   assert.deepEqual(await sortedNames(), defaultNames)
   await page.setViewportSize({ width: 390, height: 844 })
   await page.locator('.watchlist-sort-select').click()
-  await page.getByRole('option', { name: '距 B 点涨幅 · 低到高', exact: true }).click()
+  await page.getByRole('option', { name: '涨幅从低到高', exact: true }).click()
+  await page.getByRole('listbox', { name: '观察池排序' }).waitFor({ state: 'hidden' })
   assert.deepEqual(await sortedNames(), ['下跌', '持平', '上涨', '暂缺', '等待'])
+  for (const width of [320, 390, 430]) {
+    await page.setViewportSize({ width, height: 844 })
+    const layout = await page.evaluate(() => {
+      const firstRow = document.querySelector('.watchlist-scroll tbody tr')
+      const name = firstRow.querySelector('.stock-identity').getBoundingClientRect()
+      const metric = firstRow.querySelector('.return-cell').getBoundingClientRect()
+      const price = firstRow.querySelector('.return-cell > span').getBoundingClientRect()
+      const remove = firstRow.querySelector('.row-actions > button').getBoundingClientRect()
+      const search = document.querySelector('.watchlist-search').getBoundingClientRect()
+      const sort = document.querySelector('.watchlist-sort-select').getBoundingClientRect()
+      return {
+        fits: document.documentElement.scrollWidth <= innerWidth && firstRow.scrollWidth <= firstRow.clientWidth,
+        paired: name.top === metric.top && name.right <= metric.left,
+        firstPriceOnScreen: price.bottom + scrollY <= innerHeight,
+        toolsAligned: search.top === sort.top && search.right <= sort.left,
+        canTapRemove: remove.width >= 44 && remove.height >= 44,
+      }
+    })
+    for (const [check, passes] of Object.entries(layout)) assert.ok(passes, width + 'px: ' + check)
+    assert.equal(await page.locator('.watchlist-scroll .signal-date:visible').count(), 0)
+  }
+  const calculation = page.locator('.mobile-calculation')
+  await calculation.locator('summary').click()
+  assert.equal(await calculation.locator('p').isVisible(), true)
+  await calculation.locator('summary').click()
+  assert.equal(await calculation.locator('p').isVisible(), false)
   const searchWatchlist = page.getByRole('searchbox', { name: '搜索观察池' })
   await searchWatchlist.fill('等待')
   assert.deepEqual(await sortedNames(), ['等待'])

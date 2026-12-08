@@ -1,6 +1,5 @@
 <script setup lang="ts">
-import { NButton, NInput, NSelect } from 'naive-ui'
-import UiIcon from '../ui/UiIcon.vue'
+import { NButton } from 'naive-ui'
 import { computed, shallowRef } from 'vue'
 import type { TableSortOrder } from '../../types'
 import { sortWatchlistRows } from '../../lib/watchlist-sort'
@@ -10,17 +9,14 @@ import { useWatchlistReturns } from '../../composables/useWatchlistReturns'
 import PageHeader from '../ui/PageHeader.vue'
 import EmptyState from '../ui/EmptyState.vue'
 import WatchlistTable from './WatchlistTable.vue'
+import WatchlistToolbar from './WatchlistToolbar.vue'
 const auth = useAuth()
 const pool = useWatchlist()
 const bReturns = useWatchlistReturns(computed(() => pool.state.items))
 const filter = shallowRef<'all' | 'watching' | 'triggered'>('all')
 const search = shallowRef('')
 const sort = shallowRef<TableSortOrder>('none')
-const sortOptions: { label: string; value: TableSortOrder }[] = [
-  { label: '默认顺序', value: 'none' },
-  { label: '距 B 点涨幅 · 高到低', value: 'descending' },
-  { label: '距 B 点涨幅 · 低到高', value: 'ascending' },
-]
+const calculationNote = '检查覆盖入池信号日之后的历史 S 信号。距 B 点涨幅从 B 点后首个交易日的开盘价算起，算至 S 日收盘。尚未触发 S 时，算至最近已收盘交易日。'
 const visible = computed(() => pool.state.items.filter((item) => (filter.value === 'all' || item.status === filter.value) && `${item.code} ${item.name}`.toLowerCase().includes(search.value.trim().toLowerCase())))
 const ordered = computed(() => sortWatchlistRows(visible.value, bReturns.returns.value, sort.value))
 function toggleReturnSort() {
@@ -30,8 +26,9 @@ function toggleReturnSort() {
 </script>
 <template>
   <PageHeader
+    class="watchlist-intro"
     eyebrow="PERSONAL WATCHLIST"
-    title="把关注，留在观察池。"
+    title="我的观察池"
     description="跟踪入池后的信号变化，触发 S 信号时优先展示。"
   >
     <router-link
@@ -58,7 +55,7 @@ function toggleReturnSort() {
     </EmptyState>
   </section>
   <template v-else>
-    <div class="stats-grid">
+    <div class="stats-grid watchlist-stats">
       <div class="stat-card">
         <span>池内股票</span><strong>{{ pool.state.loading || pool.state.error ? '—' : pool.state.items.length }}<small>/ 100</small></strong><small>按账户独立保存</small>
       </div><div class="stat-card">
@@ -68,6 +65,10 @@ function toggleReturnSort() {
       </div>
     </div>
     <div class="watchlist-feedback">
+      <details class="mobile-calculation">
+        <summary>涨幅与检查说明</summary>
+        <p>{{ calculationNote }}</p>
+      </details>
       <div
         v-if="pool.state.error"
         class="notice error"
@@ -89,9 +90,9 @@ function toggleReturnSort() {
         {{ pool.state.message }}
       </div>
     </div>
-    <section class="panel">
+    <section class="panel watchlist-panel">
       <div class="section-heading">
-        <div><h2>我的观察清单</h2><p>检查覆盖入池信号日之后的历史 S；距 B 点涨幅按 B 后次一交易日开盘至 S 日（或最新已收盘日）收盘计算。</p></div><div class="heading-actions">
+        <div><h2>我的观察清单</h2><p>{{ calculationNote }}</p></div><div class="heading-actions">
           <NButton
             v-if="bReturns.failed.value"
             size="small"
@@ -108,58 +109,11 @@ function toggleReturnSort() {
           </NButton>
         </div>
       </div>
-      <div class="watchlist-toolbar">
-        <div
-          class="filter-tabs"
-          role="group"
-          aria-label="观察状态"
-        >
-          <NButton
-            quaternary
-            size="small"
-            :aria-pressed="filter === 'all'"
-            @click="filter = 'all'"
-          >
-            全部
-          </NButton><NButton
-            quaternary
-            size="small"
-            :aria-pressed="filter === 'watching'"
-            @click="filter = 'watching'"
-          >
-            持续观察
-          </NButton><NButton
-            quaternary
-            size="small"
-            :aria-pressed="filter === 'triggered'"
-            @click="filter = 'triggered'"
-          >
-            S 已触发
-          </NButton>
-        </div><NInput
-          v-model:value="search"
-          class="watchlist-search"
-          :input-props="{ type: 'search', 'aria-label': '搜索观察池' }"
-          clearable
-          placeholder="搜索名称或代码"
-        >
-          <template #prefix>
-            <UiIcon
-              name="search"
-              :size="16"
-            />
-          </template>
-        </NInput>
-        <NSelect
-          v-model:value="sort"
-          class="watchlist-sort-select"
-          size="small"
-          aria-label="观察池排序"
-          :options="sortOptions"
-          :menu-props="{ role: 'listbox', 'aria-label': '观察池排序' }"
-          :node-props="option => ({ role: 'option', 'aria-selected': option.value === sort })"
-        />
-      </div>
+      <WatchlistToolbar
+        v-model:filter="filter"
+        v-model:search="search"
+        v-model:sort="sort"
+      />
       <div
         v-if="pool.state.loading"
         class="loading-state"
@@ -193,9 +147,7 @@ function toggleReturnSort() {
 </template>
 
 <style scoped>
-.watchlist-sort-select {
-  display: none;
-}
+.mobile-calculation { display: none; }
 
 .heading-actions {
   display: inline-flex;
@@ -217,10 +169,61 @@ function toggleReturnSort() {
 }
 
 @media (max-width: 800px) {
-  .watchlist-sort-select { display: block; width: 100%; }
-  .watchlist-feedback,
-  .watchlist-feedback .notice {
-    min-block-size: 68px;
+  .watchlist-intro {
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 14px;
   }
+
+  .watchlist-intro :deep(.eyebrow),
+  .watchlist-intro :deep(.page-description),
+  .watchlist-stats .stat-card > small,
+  .watchlist-panel .section-heading p { display: none; }
+
+  .watchlist-intro :deep(.button),
+  .heading-actions .n-button { min-height: 44px; }
+
+  .watchlist-stats {
+    gap: 0;
+    margin: 0;
+    overflow: hidden;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+  }
+
+  .watchlist-stats .stat-card {
+    padding: 10px 12px;
+    border: 0;
+    border-radius: 0;
+  }
+
+  .watchlist-stats .stat-card + .stat-card { border-left: 1px solid var(--line); }
+  .watchlist-stats .stat-card > span { font-size: 11px; }
+  .watchlist-stats .stat-card > strong { margin: 3px 0 0; font-size: 22px; }
+
+  .watchlist-feedback {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 8px;
+    min-height: 52px;
+  }
+
+  .mobile-calculation { display: block; color: var(--muted); font-size: 12px; }
+  .mobile-calculation summary { padding: 13px 0; cursor: pointer; }
+  .mobile-calculation[open] { flex-basis: 100%; }
+  .mobile-calculation p { padding-bottom: 12px; line-height: 1.65; }
+
+  .watchlist-feedback .notice {
+    flex: 1 1 175px;
+    min-block-size: 44px;
+    padding: 4px 8px;
+    gap: 4px;
+  }
+
+  .watchlist-feedback .text-button { min-height: 34px; }
+  .watchlist-panel .section-heading { gap: 8px; padding: 8px 12px; }
+  .heading-actions { gap: 2px; flex-wrap: wrap; justify-content: flex-end; }
 }
 </style>

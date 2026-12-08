@@ -45,9 +45,9 @@ const detailTitle = computed(() => {
 <template>
   <td
     class="return-cell"
-    data-label="距 B 点涨幅"
     :title="detailTitle || undefined"
   >
+    <small class="return-label">距 B 点涨幅</small>
     <span
       v-if="value?.returnPercent !== null && value?.returnPercent !== undefined"
       :class="toneClass"
@@ -73,6 +73,8 @@ const detailTitle = computed(() => {
   font-variant-numeric: tabular-nums;
 }
 
+.return-label { display: none; }
+
 .return-up {
   color: var(--danger);
 }
@@ -96,7 +98,25 @@ const detailTitle = computed(() => {
 
 @media (max-width: 800px) {
   .return-cell {
+    grid-area: performance;
     min-width: 0;
+    text-align: right;
+    overflow-wrap: anywhere;
+  }
+
+  .return-label {
+    display: block;
+    color: var(--muted);
+    font-size: 11px;
+  }
+
+  .return-cell > span { display: block; font-size: 21px; font-weight: 600; line-height: 1.3; }
+  .return-cell .return-missing { margin-top: 3px; font-size: 14px; font-weight: 500; }
+  .return-meta,
+  .return-source {
+    margin-top: 1px;
+    font-size: 11px;
+    line-height: 1.4;
   }
 }
 </style>

@@ -31,25 +31,37 @@ function confirm(id: string) { confirming.value = ''; emit('remove', id) }
         <tr
           v-for="item in items"
           :key="item.id"
-          :class="{ 'triggered-row': item.status === 'triggered' }"
+          :class="{ 'triggered-row': item.status === 'triggered', 'has-signal-date': item.triggeredSignalDate }"
         >
-          <td><strong class="stock-name">{{ item.name || '未命名股票' }}</strong><span class="stock-code">{{ item.market.toUpperCase() }} {{ item.code }}</span></td><td
-            class="mono"
-            data-label="入池信号日期"
-          >
-            {{ item.entrySignalDate }}
-          </td><td data-label="跟踪状态">
+          <td class="stock-identity">
+            <strong class="stock-name">{{ item.name || '未命名股票' }}</strong>
+            <span class="stock-code">{{ item.market.toUpperCase() }} {{ item.code }}</span>
+          </td>
+          <td class="entry-date mono">
+            <span class="mobile-date-label">入池</span>
+            <time :datetime="item.entrySignalDate">{{ item.entrySignalDate }}</time>
+          </td>
+          <td class="watch-status">
             <span
               class="signal-badge"
               :class="item.status === 'triggered' ? 's' : 'watching'"
             >{{ item.status === 'triggered' ? 'S 已触发' : '持续观察' }}</span>
-          </td><td
-            class="mono"
-            data-label="S 信号日期"
+          </td>
+          <td
+            class="signal-date mono"
             :class="{ 'danger-text': item.status === 'triggered' }"
           >
-            {{ item.triggeredSignalDate || '—' }}
-          </td><WatchlistReturnCell :value="returns.get(item.id)" /><td class="align-right">
+            <span class="mobile-date-label">S 信号</span>
+            <time
+              v-if="item.triggeredSignalDate"
+              :datetime="item.triggeredSignalDate"
+            >{{ item.triggeredSignalDate }}</time>
+            <template v-else>
+              —
+            </template>
+          </td>
+          <WatchlistReturnCell :value="returns.get(item.id)" />
+          <td class="watch-actions align-right">
             <div class="row-actions">
               <span
                 class="confirm-actions"
@@ -103,13 +115,60 @@ function confirm(id: string) { confirming.value = ''; emit('remove', id) }
   visibility: hidden;
 }
 
+.mobile-date-label { display: none; }
+
 @media (max-width: 800px) {
-  .stock-name {
-    line-height: 1.4;
+  .watchlist-scroll .data-table,
+  .watchlist-scroll tbody { display: block; }
+
+  .watchlist-scroll thead { display: none; }
+
+  .watchlist-scroll tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-areas:
+      "stock performance"
+      "status performance"
+      "entry actions";
+    gap: 4px 8px;
+    padding: 12px 14px 6px;
+    border-top: 1px solid var(--line);
   }
 
-  .stock-code {
-    line-height: 1.2;
+  .watchlist-scroll tr.has-signal-date {
+    grid-template-areas:
+      "stock performance"
+      "status performance"
+      "entry actions"
+      "signal actions";
   }
+
+  .watchlist-scroll td {
+    display: block;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    white-space: normal;
+  }
+
+  .stock-identity { grid-area: stock; }
+  .stock-name { font-size: 16px; line-height: 1.35; overflow-wrap: anywhere; }
+  .stock-code { margin-top: 2px; font-size: 11px; }
+  .watch-status { grid-area: status; }
+  .signal-badge { font-size: 11px; padding: 2px 7px; }
+  .watchlist-scroll .entry-date { grid-area: entry; align-self: center; }
+  .watchlist-scroll .signal-date { grid-area: signal; align-self: start; }
+  .watchlist-scroll .has-signal-date .entry-date { align-self: end; }
+  .watchlist-scroll tr:not(.has-signal-date) .signal-date { display: none; }
+  .mobile-date-label {
+    display: inline-block;
+    margin-right: 5px;
+    font-family: var(--n-font-family, sans-serif);
+    color: var(--muted);
+  }
+
+  .watch-actions { grid-area: actions; align-self: center; text-align: right; }
+  .confirm-actions { gap: 6px; }
+  .row-actions .text-button { min-width: 44px; min-height: 44px; font-size: 12px; }
 }
 </style>
