@@ -22,6 +22,8 @@ try {
   const pools = { alice: [], bob: [] }
   let posts = 0, polls = 0, refreshes = 0, expire = false, denyRefresh = false, authenticatedUser = null
   let denyRemove = false, removeGate = null
+  const returnRequests = []
+  let denyWatchlistReturns = false, interruptReturns = false
   let failWatchlistCheck = false
   let scanUpdatesWatchlist = false, watchlistReads = 0, watchlistChecks = 0
   const applyScannedSignal = (user) => {
@@ -195,6 +197,9 @@ try {
     if (path === '/stock-watchlist' && method === 'GET') { watchlistReads++; return reply({ items: pools[user] }) }
     if (path === '/stock-watchlist/returns' && method === 'GET') {
       const requested = (url.searchParams.get('ids') || '').split(',').filter(Boolean)
+      returnRequests.push(requested)
+      if (interruptReturns) return route.abort('failed')
+      if (denyWatchlistReturns) return reply({ message: '行情暂不可用' }, 503)
       const list = requested.length ? pools[user].filter((item) => requested.includes(item.id)) : pools[user]
       return reply({
         items: list.map((item) => {
@@ -584,6 +589,56 @@ try {
   await page.screenshot({ path: 'results/watchlist-history-desktop.png', fullPage: true })
   console.log('✓ 历史检查失败提示、旧日期 S 展示及新增数量与已触发数量区分')
 
+  // 隔离 ID，以实际 HTTP 请求批次验证刷新、状态变化与两个缓存期限。
+  const cachedA = 'cache-600519', cachedB = 'cache-000001'
+  pools.alice = [one, two].map((item) => ({ ...item, id: 'cache-' + item.code, entrySignalDate: '2026-09-01', status: 'watching', triggeredSignalDate: null }))
+  const priorTime = await page.evaluate(() => Date.now())
+  await page.clock.setSystemTime(new Date('2026-09-10T06:59:00Z'))
+  returnRequests.length = 0
+  const cachedRow = (name) => page.getByRole('row').filter({ has: page.getByRole('button', { name: '移除 ' + name, exact: true }) })
+  const watchPrice = () => cachedRow(two.name).getByText('-3.50%', { exact: true }).waitFor()
+  await page.reload()
+  await watchPrice()
+  assert.deepEqual(returnRequests.splice(0), [[cachedA, cachedB]])
+  await page.reload()
+  await watchPrice()
+  assert.deepEqual(returnRequests.splice(0), [], '同标签页刷新命中缓存时不请求涨幅')
+  await page.getByRole('button', { name: '立即检查', exact: true }).click()
+  await cachedRow(one.name).getByText('+12.00%', { exact: true }).waitFor()
+  assert.deepEqual(returnRequests.splice(0), [[cachedA]], '只重新计算刚触发 S 的股票')
+  await page.clock.setSystemTime(new Date('2026-09-10T07:00:00Z'))
+  denyWatchlistReturns = true
+  await page.reload()
+  const retryReturns = page.getByRole('button', { name: '重试涨幅', exact: true })
+  await retryReturns.waitFor()
+  assert.deepEqual(returnRequests.splice(0), [[cachedB]], '收盘后重新请求观察中条目，沿用已触发 S 的涨幅')
+  await page.reload()
+  await retryReturns.waitFor()
+  assert.deepEqual(returnRequests.splice(0), [], '取数失败后立即刷新复用短缓存')
+  denyWatchlistReturns = false
+  await retryReturns.click()
+  await watchPrice()
+  assert.deepEqual(returnRequests.splice(0), [[cachedB]], '手动重试立即绕过失败缓存，只请求失败条目')
+  await page.clock.setSystemTime(new Date('2026-09-10T07:06:00Z'))
+  await page.reload()
+  await watchPrice()
+  assert.deepEqual(returnRequests.splice(0), [[cachedB]], '持续观察涨幅超过五分钟后重新获取')
+  await page.clock.setSystemTime(new Date('2026-09-11T07:06:00Z'))
+  await page.reload()
+  await watchPrice()
+  assert.deepEqual(returnRequests.splice(0), [[cachedA, cachedB]], '已触发 S 的涨幅超过一天后重新获取')
+  pools.alice[1].entrySignalDate = '2026-09-02'
+  interruptReturns = true
+  await page.reload()
+  await retryReturns.waitFor()
+  assert.deepEqual(returnRequests.splice(0), [[cachedB]], 'B 日变化只重查对应条目')
+  interruptReturns = false
+  await page.reload()
+  await watchPrice()
+  assert.deepEqual(returnRequests.splice(0), [[cachedB]], '网络中断不能被持久化为行情缺失')
+  await page.clock.setSystemTime(new Date(priorTime))
+  console.log('✓ 距 B 点涨幅刷新零请求、状态变化、收盘边界、两种有效期及失败重试')
+
   const resetScannedWatch = () => { pools.alice = [{ ...one, id: 'scan-watch', entrySignalDate: '2026-09-09', status: 'watching', triggeredSignalDate: null }] }
   resetScannedWatch()
   await page.locator('nav').getByRole('link', { name: '信号筛选', exact: true }).click()
@@ -613,14 +668,21 @@ try {
   await page.screenshot({ path: 'results/scan-watchlist-sync.png', fullPage: true })
   scanUpdatesWatchlist = false
   await page.locator('nav').getByRole('link', { name: '我的观察池', exact: true }).click()
+  await page.waitForURL('**/watchlist')
   console.log('✓ 强制扫描完成和刷新恢复后同步 S 状态，缓存不重复查询，无额外历史取数')
 
   // 在退出前保留一条私人记录，切换账号后不得显示前一账户内容。
   pools.alice = [{ ...one, id: 'private-alice', entrySignalDate: '2026-09-10', status: 'watching', triggeredSignalDate: null }]
   await page.reload()
-  await page.getByRole('cell', { name: /测试甲.*600519/ }).waitFor()
+  await page.locator('.watchlist-toolbar').waitFor()
+  await page.getByRole('button', { name: '移除 测试甲', exact: true }).waitFor()
+  await page.getByText('-3.50%', { exact: true }).waitFor()
+  assert.ok(await page.evaluate(() => sessionStorage.getItem('xunshi.watchlist-returns.v1')?.includes('private-alice')))
+  await page.locator('nav').getByRole('link', { name: '信号筛选', exact: true }).click()
+  await page.getByRole('heading', { name: '发现信号，建立观察。' }).waitFor()
   await page.getByRole('button', { name: '退出', exact: true }).click()
   await page.getByRole('cell', { name: /测试甲.*600519/ }).waitFor() // 公开信号结果
+  assert.equal(await page.evaluate(() => sessionStorage.getItem('xunshi.watchlist-returns.v1')), null, '在其他页面退出也清除私人涨幅缓存')
   await page.locator('.account-box').getByRole('link', { name: '登录', exact: true }).click()
   await login('bob')
   await page.locator('nav').getByRole('link', { name: '我的观察池', exact: true }).click()

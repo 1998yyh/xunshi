@@ -1,5 +1,6 @@
 import { computed, onMounted, reactive, readonly, watch } from 'vue'
 import { session } from '../lib/session'
+import { pruneReturnCache } from '../lib/watchlist-return-cache'
 import { stockApi } from '../lib/api'
 import type { Stock, WatchItem } from '../types'
 
@@ -7,6 +8,10 @@ const state = reactive({ items: [] as WatchItem[], loading: false, busy: false, 
 let query = 0
 let controller: AbortController | null = null
 function stopQuery() { query++; controller?.abort(); controller = null; state.loading = false }
+function replaceItems(items: WatchItem[]) {
+  pruneReturnCache(items)
+  state.items = items
+}
 async function load() {
   stopQuery()
   if (!session.user) return
@@ -17,7 +22,7 @@ async function load() {
   state.error = ''
   try {
     const result = await stockApi.watchlist(controller.signal)
-    if (seq === query && revision === session.revision) state.items = result.items
+    if (seq === query && revision === session.revision) replaceItems(result.items)
   } catch (error) {
     if (seq === query && revision === session.revision) state.error = error instanceof Error ? error.message : '观察池加载失败'
   } finally { if (seq === query) state.loading = false }
@@ -35,7 +40,7 @@ async function mutate(action: () => Promise<{ items: WatchItem[]; message: strin
   try {
     const result = await action()
     if (revision !== session.revision) return
-    state.items = result.items; state.message = result.message
+    replaceItems(result.items); state.message = result.message
   } catch (error) {
     if (revision === session.revision) state.error = error instanceof Error ? error.message : '操作失败，请重试'
   } finally { if (revision === session.revision) state.busy = false }
