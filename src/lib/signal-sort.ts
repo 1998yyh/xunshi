@@ -1,8 +1,8 @@
-import type { Stock, StockPerformance, StockSectors } from '../types.ts'
+import type { Stock, StockPerformance, StockSectors, TableSortOrder } from '../types.ts'
 
 export type SignalSortColumn = 'day' | 'since' | 'industry'
 export type SignalSort = 'default' | `${SignalSortColumn}-${'asc' | 'desc'}`
-export type SignalSortOrder = 'none' | 'ascending' | 'descending'
+export type SignalSortOrder = TableSortOrder
 
 const industryCollator = new Intl.Collator('zh-CN', { sensitivity: 'base' })
 

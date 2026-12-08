@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { NButton, NInput } from 'naive-ui'
+import { NButton, NInput, NSelect } from 'naive-ui'
 import UiIcon from '../ui/UiIcon.vue'
 import { computed, shallowRef } from 'vue'
+import type { TableSortOrder } from '../../types'
+import { sortWatchlistRows } from '../../lib/watchlist-sort'
 import { useAuth } from '../../composables/useAuth'
 import { useWatchlist } from '../../composables/useWatchlist'
 import { useWatchlistReturns } from '../../composables/useWatchlistReturns'
@@ -13,7 +15,18 @@ const pool = useWatchlist()
 const bReturns = useWatchlistReturns(computed(() => pool.state.items))
 const filter = shallowRef<'all' | 'watching' | 'triggered'>('all')
 const search = shallowRef('')
+const sort = shallowRef<TableSortOrder>('none')
+const sortOptions: { label: string; value: TableSortOrder }[] = [
+  { label: '默认顺序', value: 'none' },
+  { label: '距 B 点涨幅 · 高到低', value: 'descending' },
+  { label: '距 B 点涨幅 · 低到高', value: 'ascending' },
+]
 const visible = computed(() => pool.state.items.filter((item) => (filter.value === 'all' || item.status === filter.value) && `${item.code} ${item.name}`.toLowerCase().includes(search.value.trim().toLowerCase())))
+const ordered = computed(() => sortWatchlistRows(visible.value, bReturns.returns.value, sort.value))
+function toggleReturnSort() {
+  const next: Record<TableSortOrder, TableSortOrder> = { none: 'descending', descending: 'ascending', ascending: 'none' }
+  sort.value = next[sort.value]
+}
 </script>
 <template>
   <PageHeader
@@ -51,7 +64,7 @@ const visible = computed(() => pool.state.items.filter((item) => (filter.value =
       </div><div class="stat-card">
         <span>持续观察</span><strong>{{ pool.state.loading || pool.state.error ? '—' : pool.state.items.length - pool.triggered.value }}<small>只</small></strong><small>入池后尚未出现 S 信号</small>
       </div><div class="stat-card warning-stat">
-        <span>S 信号触发</span><strong>{{ pool.state.loading || pool.state.error ? '—' : pool.triggered.value }}<small>只</small></strong><small>已触发的股票会优先展示</small>
+        <span>S 信号触发</span><strong>{{ pool.state.loading || pool.state.error ? '—' : pool.triggered.value }}<small>只</small></strong><small>默认顺序优先展示已触发股票</small>
       </div>
     </div>
     <div class="watchlist-feedback">
@@ -137,6 +150,15 @@ const visible = computed(() => pool.state.items.filter((item) => (filter.value =
             />
           </template>
         </NInput>
+        <NSelect
+          v-model:value="sort"
+          class="watchlist-sort-select"
+          size="small"
+          aria-label="观察池排序"
+          :options="sortOptions"
+          :menu-props="{ role: 'listbox', 'aria-label': '观察池排序' }"
+          :node-props="option => ({ role: 'option', 'aria-selected': option.value === sort })"
+        />
       </div>
       <div
         v-if="pool.state.loading"
@@ -147,9 +169,11 @@ const visible = computed(() => pool.state.items.filter((item) => (filter.value =
       </div>
       <WatchlistTable
         v-else-if="pool.state.items.length"
-        :items="visible"
+        :items="ordered"
+        :sort="sort"
         :busy="pool.state.busy"
         :returns="bReturns.returns.value"
+        @toggle-sort="toggleReturnSort"
         @remove="pool.remove"
       />
       <EmptyState
@@ -169,6 +193,10 @@ const visible = computed(() => pool.state.items.filter((item) => (filter.value =
 </template>
 
 <style scoped>
+.watchlist-sort-select {
+  display: none;
+}
+
 .heading-actions {
   display: inline-flex;
   align-items: center;
@@ -189,6 +217,7 @@ const visible = computed(() => pool.state.items.filter((item) => (filter.value =
 }
 
 @media (max-width: 800px) {
+  .watchlist-sort-select { display: block; width: 100%; }
   .watchlist-feedback,
   .watchlist-feedback .notice {
     min-block-size: 68px;

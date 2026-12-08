@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { NButton } from 'naive-ui'
 import { shallowRef } from 'vue'
-import type { WatchItem, WatchlistReturn } from '../../types'
+import type { TableSortOrder, WatchItem, WatchlistReturn } from '../../types'
+import TableSortHeader from '../ui/TableSortHeader.vue'
 import EmptyState from '../ui/EmptyState.vue'
 import WatchlistReturnCell from './WatchlistReturnCell.vue'
-defineProps<{ items: readonly WatchItem[]; busy: boolean; returns: ReadonlyMap<string, WatchlistReturn> }>()
-const emit = defineEmits<{ remove: [id: string] }>()
+defineProps<{ items: readonly WatchItem[]; busy: boolean; sort: TableSortOrder; returns: ReadonlyMap<string, WatchlistReturn> }>()
+const emit = defineEmits<{ remove: [id: string]; 'toggle-sort': [] }>()
 const confirming = shallowRef('')
 function confirm(id: string) { confirming.value = ''; emit('remove', id) }
 </script>
@@ -17,7 +18,12 @@ function confirm(id: string) { confirming.value = ''; emit('remove', id) }
     <table class="data-table">
       <thead>
         <tr>
-          <th>股票</th><th>入池信号日期</th><th>跟踪状态</th><th>S 信号日期</th><th>距 B 点涨幅</th><th class="align-right">
+          <th>股票</th><th>入池信号日期</th><th>跟踪状态</th><th>S 信号日期</th><TableSortHeader
+            label="距 B 点涨幅"
+            :order="sort"
+            description="点击切换高到低、低到高、默认顺序；待次日开盘始终排在最后"
+            @toggle="emit('toggle-sort')"
+          /><th class="align-right">
             操作
           </th>
         </tr>

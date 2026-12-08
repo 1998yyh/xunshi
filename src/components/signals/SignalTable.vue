@@ -5,8 +5,8 @@ import type { Stock, StockSectors, StockPerformance } from '../../types'
 import StockSectorCells from './StockSectorCells.vue'
 import StockReturnCells from './StockReturnCells.vue'
 import SignalSortControls from './SignalSortControls.vue'
-import SignalSortHeader from './SignalSortHeader.vue'
-import { sortSignalRows, nextSignalSort, type SignalSort, type SignalSortColumn } from '../../lib/signal-sort'
+import TableSortHeader from '../ui/TableSortHeader.vue'
+import { sortSignalRows, nextSignalSort, signalSortOrder, type SignalSort, type SignalSortColumn } from '../../lib/signal-sort'
 const selected = defineModel<string[]>({ required: true })
 const props = defineProps<{ rows: readonly Stock[]; sectors: ReadonlyMap<string, StockSectors>; performance: ReadonlyMap<string, StockPerformance>; authenticated: boolean; pooled: Set<string>; busy: boolean }>()
 const sort = shallowRef<SignalSort>('default')
@@ -36,26 +36,23 @@ function toggleSort(column: SignalSortColumn) { sort.value = nextSignalSort(sort
               @update:checked="toggleAll"
             />
           </th><th>股票</th>
-          <SignalSortHeader
+          <TableSortHeader
             label="当日涨幅"
-            column="day"
-            :sort="sort"
+            :order="signalSortOrder(sort, 'day')"
             description="所选筛选日期相对前一交易日的涨跌幅；点击切换降序、升序、默认顺序"
-            @toggle="toggleSort"
+            @toggle="toggleSort('day')"
           />
-          <SignalSortHeader
+          <TableSortHeader
             label="距今涨幅"
-            column="since"
-            :sort="sort"
+            :order="signalSortOrder(sort, 'since')"
             description="所选筛选日收盘至最新报价的涨跌幅，前复权口径；点击切换降序、升序、默认顺序"
-            @toggle="toggleSort"
+            @toggle="toggleSort('since')"
           />
-          <SignalSortHeader
+          <TableSortHeader
             label="行业板块"
-            column="industry"
-            :sort="sort"
+            :order="signalSortOrder(sort, 'industry')"
             description="按一级行业名称拼音排序，不使用二级行业或概念；点击切换升序、降序、默认顺序"
-            @toggle="toggleSort"
+            @toggle="toggleSort('industry')"
           />
           <th>概念板块</th><th>观察状态</th>
         </tr>

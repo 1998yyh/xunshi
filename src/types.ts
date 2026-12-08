@@ -1,3 +1,4 @@
+export type TableSortOrder = 'none' | 'ascending' | 'descending'
 export interface Stock { code: string; market: string; name: string }
 export type SignalKind = 'B' | 'S' | 'OTHER'
 export type StockInterval = 'B' | 'S' | 'OTHER' | 'NONE'

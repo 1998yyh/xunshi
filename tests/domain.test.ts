@@ -1,6 +1,7 @@
 import test from 'node:test'
 import { sortSignalRows, nextSignalSort, signalSortOrder, type SignalSort } from '../src/lib/signal-sort.ts'
-import type { StockPerformance, StockSectors, StockSignalStatus } from '../src/types.ts'
+import { sortWatchlistRows } from '../src/lib/watchlist-sort.ts'
+import type { StockPerformance, StockSectors, StockSignalStatus, TableSortOrder, WatchItem, WatchlistReturn } from '../src/types.ts'
 import assert from 'node:assert/strict'
 import { chinaToday, validDate, isRecentScanDate, parseCodes, safeRedirect, describeStockInterval, signalLabel } from '../src/lib/domain.ts'
 
@@ -143,4 +144,33 @@ test('单股信号区间文案覆盖 B/S 多日、当日触发、非标准信号
   assert.equal(signalLabel('B', '1'), 'B 信号')
   assert.equal(signalLabel('S', '0'), 'S 信号')
   assert.equal(signalLabel('OTHER', '2'), '其他信号（值 2）')
+})
+
+test('观察池所有顺序都把待次日开盘放在末尾，数值排序区分真实零、缺失和加载中', () => {
+  const rows: WatchItem[] = ['wait1', 'missing', 'zero', 'gain', 'wait2', 'tie', 'loading', 'loss'].map(id => ({
+    id, name: id, code: id, market: 'sh', entrySignalDate: '2026-12-07',
+    status: 'watching', triggeredSignalDate: null, createdAt: '2026-12-07',
+  }))
+  const values = new Map<string, WatchlistReturn>()
+  function setReturn(id: string, returnPercent: number | null, reason: string | null = null) {
+    values.set(id, {
+      id, code: id, entrySignalDate: '2026-12-07', entryPriceDate: null, entryOpenPrice: null,
+      exitPriceDate: null, exitClosePrice: null, exitKind: null, returnPercent, reason,
+      source: 'eastmoney', adjustment: 'qfq', fetchedAt: '2026-12-08T02:00:00Z',
+    })
+  }
+  setReturn('wait1', null, '待次日开盘')
+  setReturn('missing', null, '行情暂不可用')
+  setReturn('zero', 0)
+  setReturn('gain', 12)
+  setReturn('wait2', null, '待次日开盘')
+  setReturn('tie', 12)
+  setReturn('loss', -2)
+  const ids = (order: TableSortOrder) => sortWatchlistRows(rows, values, order).map(row => row.id)
+  assert.deepEqual(ids('none'), ['missing', 'zero', 'gain', 'tie', 'loading', 'loss', 'wait1', 'wait2'])
+  assert.deepEqual(ids('descending'), ['gain', 'tie', 'zero', 'loss', 'missing', 'loading', 'wait1', 'wait2'])
+  assert.deepEqual(ids('ascending'), ['loss', 'zero', 'gain', 'tie', 'missing', 'loading', 'wait1', 'wait2'])
+  setReturn('loading', -5)
+  assert.equal(ids('ascending')[0], 'loading')
+  assert.equal(rows[0].id, 'wait1')
 })

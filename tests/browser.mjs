@@ -23,6 +23,7 @@ try {
   let posts = 0, polls = 0, refreshes = 0, expire = false, denyRefresh = false, authenticatedUser = null
   let denyRemove = false, removeGate = null
   const returnRequests = []
+  const watchReturnOverrides = new Map()
   let denyWatchlistReturns = false, interruptReturns = false
   let failWatchlistCheck = false
   let scanUpdatesWatchlist = false, watchlistReads = 0, watchlistChecks = 0
@@ -235,7 +236,7 @@ try {
             adjustment: 'qfq',
             fetchedAt: '2026-09-14T07:05:00.000Z',
           }
-        }),
+        }).map(row => ({ ...row, ...watchReturnOverrides.get(row.id) })),
       })
     }
     if (path === '/stock-watchlist' && method === 'POST') {
@@ -638,6 +639,50 @@ try {
   assert.deepEqual(returnRequests.splice(0), [[cachedB]], '网络中断不能被持久化为行情缺失')
   await page.clock.setSystemTime(new Date(priorTime))
   console.log('✓ 距 B 点涨幅刷新零请求、状态变化、收盘边界、两种有效期及失败重试')
+
+  const sortRows = [
+    ['600001', '等待', null, '待次日开盘'],
+    ['600002', '暂缺', null, '行情暂不可用'],
+    ['600003', '下跌', -2],
+    ['600004', '上涨', 10],
+    ['600005', '持平', 0],
+  ]
+  pools.alice = sortRows.map(([code, name, returnPercent, reason]) => {
+    const id = 'sort-' + code
+    watchReturnOverrides.set(id, { returnPercent, reason: reason ?? null })
+    return { id, code, name, market: 'sh', entrySignalDate: '2026-09-10', status: 'watching', triggeredSignalDate: null }
+  })
+  await page.reload()
+  await page.getByText('待次日开盘', { exact: true }).waitFor()
+  const sortedNames = () => page.locator('.watchlist-scroll .stock-name').allTextContents()
+  const sortButton = page.getByRole('button', { name: '距 B 点涨幅排序', exact: true })
+  const returnHeader = page.getByRole('columnheader', { name: '距 B 点涨幅', exact: true })
+  const defaultNames = ['暂缺', '下跌', '上涨', '持平', '等待']
+  assert.deepEqual(await sortedNames(), defaultNames)
+  const readsBeforeSort = [watchlistReads, returnRequests.length]
+  await sortButton.click()
+  assert.equal(await returnHeader.getAttribute('aria-sort'), 'descending')
+  assert.deepEqual(await sortedNames(), ['上涨', '持平', '下跌', '暂缺', '等待'])
+  await sortButton.click()
+  assert.equal(await returnHeader.getAttribute('aria-sort'), 'ascending')
+  assert.deepEqual(await sortedNames(), ['下跌', '持平', '上涨', '暂缺', '等待'])
+  await sortButton.click()
+  assert.equal(await returnHeader.getAttribute('aria-sort'), 'none')
+  assert.deepEqual(await sortedNames(), defaultNames)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.locator('.watchlist-sort-select').click()
+  await page.getByRole('option', { name: '距 B 点涨幅 · 低到高', exact: true }).click()
+  assert.deepEqual(await sortedNames(), ['下跌', '持平', '上涨', '暂缺', '等待'])
+  const searchWatchlist = page.getByRole('searchbox', { name: '搜索观察池' })
+  await searchWatchlist.fill('等待')
+  assert.deepEqual(await sortedNames(), ['等待'])
+  await searchWatchlist.fill('')
+  assert.deepEqual(await sortedNames(), ['下跌', '持平', '上涨', '暂缺', '等待'])
+  assert.deepEqual([watchlistReads, returnRequests.length], readsBeforeSort, '切换排序及搜索均不请求接口')
+  await page.setViewportSize({ width: 1440, height: 1050 })
+  assert.equal(await returnHeader.getAttribute('aria-sort'), 'ascending')
+  watchReturnOverrides.clear()
+  console.log('✓ 观察池桌面和手机排序、待次日开盘固定置底、搜索联动及零新增请求')
 
   const resetScannedWatch = () => { pools.alice = [{ ...one, id: 'scan-watch', entrySignalDate: '2026-09-09', status: 'watching', triggeredSignalDate: null }] }
   resetScannedWatch()

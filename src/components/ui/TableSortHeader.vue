@@ -1,15 +1,14 @@
 <script setup lang="ts">
-import { computed } from 'vue'
 import { NButton } from 'naive-ui'
-import { signalSortOrder, type SignalSort, type SignalSortColumn } from '../../lib/signal-sort'
+import type { TableSortOrder } from '../../types'
 
-const props = defineProps<{ label: string; column: SignalSortColumn; sort: SignalSort; description: string }>()
-const emit = defineEmits<{ toggle: [column: SignalSortColumn] }>()
-const order = computed(() => signalSortOrder(props.sort, props.column))
+defineProps<{ label: string; order: TableSortOrder; description: string }>()
+const emit = defineEmits<{ toggle: [] }>()
 </script>
 
 <template>
   <th
+    :aria-label="label"
     :aria-sort="order"
     :title="description"
   >
@@ -18,7 +17,7 @@ const order = computed(() => signalSortOrder(props.sort, props.column))
       class="sort-heading"
       :class="{ 'sort-active': order !== 'none' }"
       :aria-label="`${label}排序`"
-      @click="emit('toggle', column)"
+      @click="emit('toggle')"
     >
       {{ label }}
       <svg
