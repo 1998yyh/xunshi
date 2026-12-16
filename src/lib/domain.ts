@@ -1,4 +1,14 @@
-import type { SignalKind, StockSignalStatus } from '../types'
+import type { QuoteSource, SignalKind, StockSignalStatus } from '../types'
+
+const quoteLabels: Record<QuoteSource, string> = {
+  eastmoney: '东方财富',
+  tencent: '腾讯备用',
+  ths: '同花顺备用',
+}
+
+export function quoteSourceLabel(source: QuoteSource): string {
+  return Object.hasOwn(quoteLabels, source) ? quoteLabels[source] : ''
+}
 
 /** 日期按上海时区计算，避免部署机器时区改变默认查询日。 */
 export function chinaToday(now = new Date()): string {

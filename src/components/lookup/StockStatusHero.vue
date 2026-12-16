@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, shallowRef, watch } from 'vue'
 import { NButton } from 'naive-ui'
-import { describeStockInterval, formatTime } from '../../lib/domain'
+import { describeStockInterval, formatTime, quoteSourceLabel } from '../../lib/domain'
 import type { StockPerformance, StockSectors, StockSignalStatus, WatchItem } from '../../types'
 
 const props = defineProps<{
@@ -61,7 +61,7 @@ const performanceLabel = computed(() => {
 const performanceSourceLabel = computed(() => {
   const perf = props.performance
   if (!perf || (perf.dayPercent === null && perf.sincePercent === null)) return ''
-  return perf.source === 'tencent' ? '腾讯备用' : '东方财富'
+  return quoteSourceLabel(perf.source)
 })
 
 const quoteTime = computed(() =>

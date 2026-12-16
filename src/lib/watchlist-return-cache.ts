@@ -1,5 +1,5 @@
 import type { WatchItem, WatchlistReturn } from '../types'
-import { chinaToday } from './domain'
+import { chinaToday, quoteSourceLabel } from './domain'
 
 const storageKey = 'xunshi.watchlist-returns.v1'
 const minute = 60_000
@@ -22,7 +22,7 @@ function isFreshEntry(entry: CachedReturn | null): entry is CachedReturn {
   const value = entry?.value
   return typeof entry?.key === 'string' && Number.isFinite(entry.expiresAt) && entry.expiresAt > Date.now()
     && typeof value?.id === 'string' && typeof value.code === 'string' && typeof value.entrySignalDate === 'string'
-    && value.adjustment === 'qfq' && (value.source === 'tencent' || value.source === 'eastmoney')
+    && value.adjustment === 'qfq' && quoteSourceLabel(value.source) !== ''
     && [value.returnPercent, value.entryOpenPrice, value.exitClosePrice].every(v => v === null || Number.isFinite(v))
     && [value.entryPriceDate, value.exitPriceDate, value.reason].every(v => v === null || typeof v === 'string')
 }

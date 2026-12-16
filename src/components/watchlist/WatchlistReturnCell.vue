@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { quoteSourceLabel } from '../../lib/domain'
 import type { WatchlistReturn } from '../../types'
 
 const props = defineProps<{ value?: WatchlistReturn }>()
@@ -29,13 +30,13 @@ const basisText = computed(() => {
 const sourceLabel = computed(() => {
   const item = props.value
   if (!item || item.returnPercent === null) return ''
-  return item.source === 'tencent' ? '腾讯备用' : '东方财富'
+  return quoteSourceLabel(item.source)
 })
 
 const detailTitle = computed(() => {
   const item = props.value
   if (!item || item.returnPercent === null) return ''
-  const sourceText = item.source === 'tencent' ? '腾讯备用前复权' : '东方财富前复权'
+  const sourceText = sourceLabel.value ? `${sourceLabel.value}前复权` : ''
   const entryText = item.entryPriceDate && item.entryOpenPrice !== null ? `${item.entryPriceDate} 开盘 ${item.entryOpenPrice}` : ''
   const exitText = item.exitPriceDate && item.exitClosePrice !== null ? `${item.exitPriceDate} 收盘 ${item.exitClosePrice}` : ''
   return [entryText, exitText, sourceText].filter(Boolean).join(' · ')

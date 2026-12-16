@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { quoteSourceLabel } from '../../lib/domain'
 import type { StockPerformance } from '../../types'
 const props = defineProps<{ value?: StockPerformance }>()
 function percent(value: number) { return `${value > 0 ? '+' : ''}${(Object.is(value, -0) ? 0 : value).toFixed(2)}%` }
 function tone(value: number | null | undefined) { return value === null || value === undefined || value === 0 ? 'muted' : value > 0 ? 'return-up' : 'return-down' }
-const sourceLabel = computed(() => props.value && (props.value.dayPercent !== null || props.value.sincePercent !== null) ? props.value.source === 'tencent' ? '腾讯备用' : '东方财富' : '')
+const sourceLabel = computed(() => props.value && (props.value.dayPercent !== null || props.value.sincePercent !== null) ? quoteSourceLabel(props.value.source) : '')
 const quoteTime = computed(() => props.value?.quoteAsOf ? new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }).format(new Date(props.value.quoteAsOf)) : '')
 </script>
 
@@ -37,7 +38,7 @@ const quoteTime = computed(() => props.value?.quoteAsOf ? new Intl.DateTimeForma
     <small
       v-if="sourceLabel"
       class="quote-source"
-      :title="value?.source === 'tencent' ? '东方财富数据不完整，当前整只股票使用腾讯前复权行情' : '当前使用东方财富前复权行情'"
+      :title="`当前使用${sourceLabel}前复权行情`"
     >{{ sourceLabel }}</small>
     <small
       v-if="quoteTime"

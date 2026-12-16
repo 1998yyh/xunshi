@@ -24,7 +24,8 @@ export interface StockSignalStatus {
 }
 export interface Sector { code: string; name: string; level?: number }
 export interface StockSectors { code: string; industries: Sector[]; concepts: Sector[]; status: 'ready' | 'unavailable'; source: 'eastmoney'; fetchedAt: string | null }
-export interface StockPerformance { code: string; date: string; dayPercent: number | null; sincePercent: number | null; dayReason: string | null; sinceReason: string | null; quoteAsOf: string | null; source: 'eastmoney' | 'tencent'; adjustment: 'qfq'; fetchedAt: string }
+export type QuoteSource = 'eastmoney' | 'tencent' | 'ths'
+export interface StockPerformance { code: string; date: string; dayPercent: number | null; sincePercent: number | null; dayReason: string | null; sinceReason: string | null; quoteAsOf: string | null; source: QuoteSource; adjustment: 'qfq'; fetchedAt: string }
 export interface Signals { date: string; items: Stock[]; found: number; checked: number; total: number; failedCodes: string[]; scannedAt: string }
 export type ScanStatus = 'pending' | 'running' | 'done' | 'failed'
 export interface ScanRun { id: string; queryDate: string; status: ScanStatus; total: number; checked: number; found: number; failedCodes: string[] | null; updatedAt: string }
@@ -42,7 +43,7 @@ export interface WatchlistReturn {
   exitKind: 's_close' | 'latest_close' | null
   returnPercent: number | null
   reason: string | null
-  source: 'eastmoney' | 'tencent'
+  source: QuoteSource
   adjustment: 'qfq'
   fetchedAt: string
 }

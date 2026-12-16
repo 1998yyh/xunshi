@@ -31,6 +31,7 @@ try {
     if (scanUpdatesWatchlist) pools[user] = pools[user].map((item) => item.code === one.code ? { ...item, status: 'triggered', triggeredSignalDate: '2026-09-10' } : item)
   }
   let denySectors = false
+  let useThs = false
   let denyPerformance = false, performanceGate = null, pendingBaseline = false, useBackup = true, swappedQuotes = false
   const statusRequests = []
   let statusRefreshCount = 0
@@ -163,7 +164,7 @@ try {
         dayPercent: date === '2026-09-08' ? 2.5 : index % 2 === 0 ? 12.34 : 0,
         sincePercent: pending ? null : swappedQuotes ? index % 2 === 0 ? -8 : 9 : index % 2 === 0 ? 56.78 : -3.21,
         dayReason: null, sinceReason: pending ? '基准日未收盘' : null,
-        quoteAsOf: '2026-10-27T02:00:00Z', source: useBackup && index % 2 === 1 ? 'tencent' : 'eastmoney', adjustment: 'qfq', fetchedAt: '2026-10-27T02:00:01Z',
+        quoteAsOf: '2026-10-27T02:00:00Z', source: useThs ? 'ths' : useBackup && index % 2 === 1 ? 'tencent' : 'eastmoney', adjustment: 'qfq', fetchedAt: '2026-10-27T02:00:01Z',
       })) })
     }
     if (path === '/stock-signals/sectors') {
@@ -282,7 +283,7 @@ try {
   await page.getByText('-3.21%', { exact: true }).waitFor()
   await page.getByText('+56.78%', { exact: true }).waitFor()
   assert.equal(performanceRequests[0].date, '2026-09-10', '当日涨幅请求的是筛选日期')
-  await page.getByText(/东方财富优先，腾讯备用 \/ 前复权/).waitFor()
+  await page.getByText(/东方财富优先，腾讯备用，收盘后可用同花顺/).waitFor()
   await page.locator('.quote-source').filter({ hasText: '腾讯备用' }).waitFor()
   assert.deepEqual(await page.locator('.quote-source').allTextContents(), ['东方财富', '腾讯备用'], '逐只标出实际来源')
   assert.ok(await page.getByRole('cell', { name: '加载中…', exact: true }).count() > 0, '板块加载不阻塞股票结果')
@@ -593,6 +594,7 @@ try {
   // 隔离 ID，以实际 HTTP 请求批次验证刷新、状态变化与两个缓存期限。
   const cachedA = 'cache-600519', cachedB = 'cache-000001'
   pools.alice = [one, two].map((item) => ({ ...item, id: 'cache-' + item.code, entrySignalDate: '2026-09-01', status: 'watching', triggeredSignalDate: null }))
+  watchReturnOverrides.set(cachedA, { source: 'ths' })
   const priorTime = await page.evaluate(() => Date.now())
   await page.clock.setSystemTime(new Date('2026-09-10T06:59:00Z'))
   returnRequests.length = 0
@@ -607,11 +609,16 @@ try {
   await page.getByRole('button', { name: '立即检查', exact: true }).click()
   await cachedRow(one.name).getByText('+12.00%', { exact: true }).waitFor()
   assert.deepEqual(returnRequests.splice(0), [[cachedA]], '只重新计算刚触发 S 的股票')
+  const thsCell = cachedRow(one.name).locator('.return-cell')
+  await thsCell.getByText('同花顺备用', { exact: true }).waitFor()
+  assert.match(await thsCell.getAttribute('title'), /收盘 11.2 · 同花顺备用前复权/)
+  watchReturnOverrides.delete(cachedA)
   await page.clock.setSystemTime(new Date('2026-09-10T07:00:00Z'))
   denyWatchlistReturns = true
   await page.reload()
   const retryReturns = page.getByRole('button', { name: '重试涨幅', exact: true })
   await retryReturns.waitFor()
+  await thsCell.getByText('同花顺备用', { exact: true }).waitFor()
   assert.deepEqual(returnRequests.splice(0), [[cachedB]], '收盘后重新请求观察中条目，沿用已触发 S 的涨幅')
   await page.reload()
   await retryReturns.waitFor()
@@ -814,8 +821,11 @@ try {
   assert.equal(await page.getByRole('cell', { name: /测试甲.*600519/ }).count(), 1)
   assert.equal(await page.locator('.quote-source').count(), 0, '缺失数据不标成成功行情来源')
   denyPerformance = false
+  useThs = true
   await page.getByRole('button', { name: '重试涨幅查询', exact: true }).click()
   await page.getByText('+56.78%', { exact: true }).waitFor()
+  assert.deepEqual(await page.locator('.quote-source').allTextContents(), ['同花顺备用', '同花顺备用'])
+  useThs = false
   await page.getByLabel('信号日期').fill('2026-09-08')
   await page.getByLabel('信号日期').press('Tab')
   await page.locator('.n-date-panel').waitFor({ state: 'hidden' })
@@ -884,12 +894,15 @@ try {
   assert.equal(statusRequests.at(-1).refresh, true, '刷新信号携带 refresh=true')
 
   const lookupInput = page.getByLabel('股票名称或代码')
+  useThs = true
   await lookupInput.fill('测试乙')
   await page.getByRole('option', { name: /测试乙.*000001/ }).click()
   await page.waitForURL('**/lookup?code=000001')
   await page.getByText('已 S 12 天', { exact: true }).waitFor()
   await page.getByText('当前处于 S 区间', { exact: true }).waitFor()
   await page.getByText(/上一轮 B 为 2026-08-05（该轮持续 24 天）/).waitFor()
+  await page.locator('.status-panel').getByText(/同花顺备用/).waitFor()
+  useThs = false
   await page.screenshot({ path: 'results/lookup-s-desktop.png', fullPage: true })
 
   await page.setViewportSize({ width: 390, height: 844 })
