@@ -51,3 +51,74 @@ export interface AddResponse { items: WatchItem[]; added: string[]; invalid: str
 export interface WatchlistCheckResponse { checked: number; triggered: number; failed?: string[]; items: WatchItem[] }
 export interface User { id: string; username: string; email: string; role: 'admin' | 'user' }
 export interface Tokens { accessToken: string; refreshToken: string }
+
+export interface AssistantAgent {
+  id: string
+  name: string
+  description: string | null
+  channelName: string | null
+  modelName: string
+  enabledTools: string[]
+  isActive: boolean
+}
+
+export interface AssistantStockContext {
+  code: string
+  name: string
+  date: string
+  signalDate?: string | null
+  statusLabel?: string | null
+  sourcePage: 'signals' | 'lookup' | 'watchlist'
+}
+
+export interface AssistantTextBlock {
+  kind: 'text' | 'reasoning'
+  id: string
+  content: string
+  interim?: boolean
+}
+
+export interface AssistantToolCall {
+  kind: 'tool'
+  id: string
+  callId: string
+  name: string
+  args: Record<string, unknown>
+  content: string
+  status: 'running' | 'done' | 'error' | 'interrupted'
+  startedAt?: number
+  elapsedMs?: number
+}
+
+export type AssistantBlock = AssistantTextBlock | AssistantToolCall
+
+export type AssistantTurnStatus = 'running' | 'done' | 'failed' | 'stopped'
+
+export interface AssistantTurn {
+  id: string
+  blocks: AssistantBlock[]
+  status: AssistantTurnStatus
+  startedAt?: number
+  elapsedMs?: number
+  error?: string
+  roundEnded: boolean
+  textIndex?: number
+  reasoningIndex?: number
+  roundStart?: number
+}
+
+export type AssistantBindingState = 'loading' | 'error' | 'unbound' | 'unavailable' | 'ready'
+
+export interface AssistantMessage {
+  id: string
+  role: 'user' | 'assistant'
+  content: string
+  agentName?: string
+  turn?: AssistantTurn
+  createdAt: string
+}
+
+export interface AssistantStreamEvent {
+  event: string
+  data: Record<string, unknown>
+}

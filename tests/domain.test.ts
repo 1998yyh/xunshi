@@ -1,9 +1,13 @@
 import test from 'node:test'
 import { sortSignalRows, nextSignalSort, signalSortOrder, type SignalSort } from '../src/lib/signal-sort.ts'
 import { sortWatchlistRows } from '../src/lib/watchlist-sort.ts'
-import type { StockPerformance, StockSectors, StockSignalStatus, TableSortOrder, WatchItem, WatchlistReturn } from '../src/types.ts'
+import type { AssistantAgent, AssistantStreamEvent, StockPerformance, StockSectors, StockSignalStatus, TableSortOrder, WatchItem, WatchlistReturn } from '../src/types.ts'
 import assert from 'node:assert/strict'
 import { chinaToday, validDate, isRecentScanDate, parseCodes, safeRedirect, describeStockInterval, signalLabel } from '../src/lib/domain.ts'
+import { createSseDecoder } from '../src/lib/sse.ts'
+import { parseAssistantMarkdown } from '../src/lib/assistant-markdown.ts'
+import { resolveBoundAgent } from '../src/lib/assistant-storage.ts'
+import { applyAssistantStreamEvent, createAssistantTurn, finishAssistantTurn, isAssistantTurnComplete, splitAssistantTurnBlocks } from '../src/lib/assistant-events.ts'
 
 test('上海跨日与合法日期校验', () => {
   assert.equal(chinaToday(new Date('2026-10-25T16:30:00Z')), '2026-10-26')
@@ -173,4 +177,90 @@ test('观察池所有顺序都把待次日开盘放在末尾，数值排序区�
   setReturn('loading', -5)
   assert.equal(ids('ascending')[0], 'loading')
   assert.equal(rows[0].id, 'wait1')
+})
+
+test('SSE 解码器支持跨 chunk 分片、CRLF 多行 data、DONE 忽略及异常 JSON 拒绝', () => {
+  const events: AssistantStreamEvent[] = []
+  const decoder = createSseDecoder((event) => events.push(event))
+  decoder.push('event: text_delta\r\ndata: {"text":"你')
+  decoder.push('好"}\r\n\r\nevent: message_end\ndata: {"content":\ndata: "你好"}\n\ndata: [DONE]\n\n')
+  decoder.finish()
+  assert.deepEqual(events, [
+    { event: 'text_delta', data: { text: '你好' } },
+    { event: 'message_end', data: { content: '你好' } },
+  ])
+  const badDecoder = createSseDecoder(() => {})
+  assert.throws(() => badDecoder.push('event: text_delta\ndata: {invalid}\n\n'), /无法解析/)
+})
+
+test('助手 Markdown 解析支持表格、列表、代码并拦截危险 HTML 与非 http 链接', () => {
+  const blocks = parseAssistantMarkdown([
+    '## 量价结论',
+    '',
+    '参考 <script>alert(1)</script> 和 [危险](javascript:alert(1)) 以及 [公告](https://example.com/a)',
+    '',
+    '| 日期 | 收盘价 | 成交量 |',
+    '| --- | --- | --- |',
+    '| 09-09 | 12.20 | 825 万股 |',
+    '| 09-10 | 12.47 | 920 万股 |',
+    '',
+    '- 放量上涨',
+    '- 站上 **MA5**',
+    '',
+    '```ts',
+    'const x = 1',
+    '```',
+  ].join('\n'))
+  assert.equal(blocks[0]?.kind, 'heading')
+  assert.equal(blocks[1]?.kind, 'paragraph')
+  if (blocks[1]?.kind === 'paragraph') {
+    const links = blocks[1].children.filter((node) => node.kind === 'link')
+    assert.equal(links.length, 1)
+    assert.equal(links[0]?.kind === 'link' ? links[0].href : '', 'https://example.com/a')
+    const rawText = blocks[1].children.map((node) => (node.kind === 'text' ? node.text : '')).join('')
+    assert.match(rawText, /<script>alert\(1\)<\/script>/)
+    assert.match(rawText, /危险/)
+  }
+  assert.equal(blocks[2]?.kind, 'table')
+  if (blocks[2]?.kind === 'table') {
+    assert.equal(blocks[2].headers.length, 3)
+    assert.equal(blocks[2].rows.length, 2)
+  }
+  assert.equal(blocks[3]?.kind, 'list')
+  assert.equal(blocks[4]?.kind, 'code')
+})
+
+test('一对一 Agent 绑定解析绝不自动选中首个或回退其他 Agent', () => {
+  const list: AssistantAgent[] = [
+    { id: 'a1', name: '股票助手', description: null, channelName: null, modelName: 'm1', enabledTools: [], isActive: true },
+    { id: 'a2', name: '财报助手', description: null, channelName: null, modelName: 'm2', enabledTools: ['web_search'], isActive: true },
+  ]
+  assert.deepEqual(resolveBoundAgent([], null), { status: 'unbound', agent: null })
+  assert.deepEqual(resolveBoundAgent(list.slice(0, 1), null), { status: 'unbound', agent: null })
+  assert.deepEqual(resolveBoundAgent(list, null), { status: 'unbound', agent: null })
+  assert.deepEqual(resolveBoundAgent(list, 'a2'), { status: 'ready', agent: list[1] })
+  assert.deepEqual(resolveBoundAgent(list.slice(0, 1), 'a2'), { status: 'unavailable', agent: null })
+  assert.deepEqual(resolveBoundAgent([], 'a2'), { status: 'unavailable', agent: null })
+})
+
+test('助手流式回合分离工具调用前旁白与最终正文，并在 error 事件时抛出错误', () => {
+  const turn = createAssistantTurn('t1', 100)
+  applyAssistantStreamEvent(turn, { event: 'message_start', data: {} }, 100)
+  applyAssistantStreamEvent(turn, { event: 'text_delta', data: { text: '先查一下最新公告。' } }, 110)
+  assert.equal(isAssistantTurnComplete(turn), false, '未收到 message_end 时不得判定为完成')
+  applyAssistantStreamEvent(turn, { event: 'tool_use', data: { id: 'c1', name: 'web_search', args: { query: '600519' } } }, 120)
+  assert.equal(isAssistantTurnComplete(turn), false, '存在运行中工具时不得判定为完成')
+  applyAssistantStreamEvent(turn, { event: 'tool_result', data: { callId: 'c1', content: 'ok', isError: false } }, 180)
+  applyAssistantStreamEvent(turn, { event: 'message_end', data: { content: '过渡文本', toolCalls: [{ id: 'c1', name: 'web_search', args: {} }] } }, 185)
+  assert.equal(isAssistantTurnComplete(turn), false, '含 toolCalls 的过渡轮不得判定为完成')
+  applyAssistantStreamEvent(turn, { event: 'message_start', data: {} }, 190)
+  applyAssistantStreamEvent(turn, { event: 'text_delta', data: { text: '最终结论：量价配合。' } }, 210)
+  applyAssistantStreamEvent(turn, { event: 'message_end', data: { content: '最终结论：量价配合。' } }, 220)
+  assert.equal(isAssistantTurnComplete(turn), true, '最终轮结束且无运行中工具才判定为完成')
+  finishAssistantTurn(turn, 'done', 230)
+  const sections = splitAssistantTurnBlocks(turn)
+  assert.equal(sections.process.length, 2)
+  assert.equal(sections.answer.length, 1)
+  assert.equal(sections.answer[0]?.content, '最终结论：量价配合。')
+  assert.throws(() => applyAssistantStreamEvent(turn, { event: 'error', data: { message: '模型超时' } }, 240), /模型超时/)
 })

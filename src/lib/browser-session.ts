@@ -130,7 +130,7 @@ export class BrowserSessionClient {
     return { 'X-Tuanzi-CSRF': this.csrf }
   }
 
-  async request<T>(path: string, options: RequestInit = {}): Promise<T> {
+  async open(path: string, options: RequestInit = {}): Promise<{ response: Response; revision: number }> {
     if (!path.startsWith('/') || path.startsWith('//') || /[\\\r\n]/.test(path)) throw new Error('只允许本站接口路径')
     const csrf = await this.prepare(options.method ?? 'GET')
     const revision = this.value.revision
@@ -143,6 +143,11 @@ export class BrowserSessionClient {
       if (response.status === 401) this.unauthorized(revision)
       return this.failure(response)
     }
+    return { response, revision }
+  }
+
+  async request<T>(path: string, options: RequestInit = {}): Promise<T> {
+    const { response, revision } = await this.open(path, options)
     const data = response.status === 204 ? undefined : await response.json()
     this.assertRevision(revision)
     return data as T

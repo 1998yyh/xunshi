@@ -19,8 +19,19 @@ try {
   page.on('pageerror', (e) => errors.push(e.message))
   const one = { code: '600519', market: 'sh', name: '测试甲' }
   const two = { code: '000001', market: 'sz', name: '测试乙' }
-  const pools = { alice: [], bob: [] }
+  const pools = { alice: [], bob: [], owner: [] }
   let posts = 0, polls = 0, refreshes = 0, expire = false, denyRefresh = false, authenticatedUser = null
+  const assistantAgentFixtures = [
+    { id: '11111111-1111-4111-8111-111111111111', name: '股票研究助手', description: '行情与公告', channelName: '默认渠道', modelName: 'model-research', enabledTools: ['web_search'], isActive: true },
+    { id: '22222222-2222-4222-8222-222222222222', name: '财报分析助手', description: '基本面', channelName: '默认渠道', modelName: 'model-fin', enabledTools: [], isActive: true },
+  ]
+  let activeAssistantAgents = assistantAgentFixtures
+  let assistantListCalls = 0
+  let assistantMessageStatus = 200
+  let assistantTruncateStream = false
+  const assistantCreatePayloads = []
+  const assistantMessagePayloads = []
+  let assistantConvSeq = 0
   let denyRemove = false, removeGate = null
   const returnRequests = []
   const watchReturnOverrides = new Map()
@@ -125,7 +136,8 @@ try {
     if (path === '/auth/session') {
       if (method === 'DELETE') { authenticatedUser = null; return route.fulfill({ status: 204 }) }
       if (!authenticatedUser || expire) return reply({ message: '会话已过期' }, 401)
-      return reply({ user: { id: user, username: user, email: `${user}@test.invalid`, role: 'user' }, apps: ['xunshi'], csrfToken: 'fixture-csrf', expiresAt: '2030-01-01T00:00:00Z' })
+      const isAdmin = user === 'owner'
+      return reply({ user: { id: user, username: user, email: `${user}@test.invalid`, role: isAdmin ? 'admin' : 'user' }, apps: isAdmin ? ['xunshi', 'admin'] : ['xunshi'], csrfToken: 'fixture-csrf', expiresAt: '2030-01-01T00:00:00Z' })
     }
     if (path === '/auth/login') { const name = req.postDataJSON().login; return reply({ accessToken: `access-${name}`, refreshToken: `refresh-${name}` }) }
     if (path === '/auth/refresh') {
@@ -136,7 +148,40 @@ try {
       return reply({ accessToken: `renewed-${owner}`, refreshToken: `renewed-refresh-${owner}` })
     }
     if (expire && !req.headers().authorization?.startsWith('Bearer renewed-')) return reply({ message: 'access expired' }, 401)
-    if (path === '/auth/profile') return reply({ id: user, username: user, email: `${user}@test.invalid`, role: 'user' })
+    if (path === '/auth/profile') return reply({ id: user, username: user, email: `${user}@test.invalid`, role: user === 'owner' ? 'admin' : 'user' })
+    if (path === '/agents' && method === 'GET') {
+      assistantListCalls++
+      return reply({ items: activeAssistantAgents, total: activeAssistantAgents.length, page: 1, limit: 100, totalPages: 1 })
+    }
+    if (path === '/stock-research/conversations' && method === 'POST') {
+      const payload = req.postDataJSON()
+      assistantCreatePayloads.push(payload)
+      const id = `conv-${++assistantConvSeq}`
+      return reply({ id, conversationId: id, context: payload.context, evidence: { available: true } }, 201)
+    }
+    if (/^\/stock-research\/conversations\/[^/]+\/messages$/.test(path) && method === 'POST') {
+      const payload = req.postDataJSON()
+      assistantMessagePayloads.push({ path, content: payload.content })
+      if (assistantMessageStatus === 410) return reply({ message: '该 Agent 已停用' }, 410)
+      if (assistantMessageStatus === 404) return reply({ message: '会话不存在' }, 404)
+      if (assistantTruncateStream) {
+        return route.fulfill({
+          status: 200,
+          contentType: 'text/event-stream; charset=utf-8',
+          body: 'event: message_start\ndata: {}\n\nevent: text_delta\ndata: {"text":"先说到这里"}\n\n',
+        })
+      }
+      const sse = [
+        'event: message_start\ndata: {}\n\n',
+        'event: text_delta\ndata: {"text":"先联网检索近期公告。"}\n\n',
+        'event: tool_use\ndata: {"id":"call-1","name":"web_search","args":{"query":"600519 成交量"}}\n\n',
+        'event: tool_result\ndata: {"callId":"call-1","content":"retrieved","isError":false}\n\n',
+        'event: message_start\ndata: {}\n\n',
+        'event: text_delta\ndata: {"text":"近两个交易日量价回升：\\n\\n| 日期 | 收盘价 | 成交量 |\\n| --- | --- | --- |\\n| 09-09 | 12.20 | 825 万股 |\\n| 09-10 | 12.47 | 920 万股 |\\n\\n参考 [示例来源](https://example.com/report)"}\n\n',
+        'event: message_end\ndata: {"content":"近两个交易日量价回升：\\n\\n| 日期 | 收盘价 | 成交量 |\\n| --- | --- | --- |\\n| 09-09 | 12.20 | 825 万股 |\\n| 09-10 | 12.47 | 920 万股 |\\n\\n参考 [示例来源](https://example.com/report)"}\n\n',
+      ].join('')
+      return route.fulfill({ status: 200, contentType: 'text/event-stream; charset=utf-8', body: sse })
+    }
     if (path === '/stock-signals/dates') return reply(historyEntries)
     if (path === '/stock-signals/stocks') {
       const q = (url.searchParams.get('q') || '').trim().toLowerCase()
@@ -931,6 +976,195 @@ try {
   await page.goto(`${base}lookup?code=600519`)
   await page.getByRole('link', { name: '登录并加入观察池', exact: true }).waitFor()
   console.log('✓ 个股信号区间查询（B/S/非标准/404、候选搜索、刷新、入池、退出隔离及桌面/手机布局）')
+
+  // AI 助手回归：仅管理员可见、独立设置一对一绑定、停用禁止调用不跳选且保留草稿、区分会话 404 与 Agent 410、自动关联、SSE 流式渲染、跨页保留及手机端布局。
+  assert.equal(await page.getByRole('button', { name: '打开 AI 助手' }).count(), 0, '访客不可见 AI 助手')
+  assert.equal(await page.getByRole('button', { name: '打开设置' }).count(), 0, '访客不可见循势设置')
+  authenticatedUser = 'alice'
+  await page.goto(`${base}signals?date=2026-09-10`)
+  await page.getByText('alice', { exact: true }).waitFor()
+  assert.equal(await page.getByRole('button', { name: '打开 AI 助手' }).count(), 0, '普通账号不可见 AI 助手')
+  assert.equal(await page.getByRole('button', { name: '打开设置' }).count(), 0, '普通账号不可见循势设置')
+
+  authenticatedUser = 'owner'
+  await page.goto(`${base}signals?date=2026-09-10`)
+  await page.getByRole('button', { name: '打开设置' }).waitFor()
+  await page.getByRole('button', { name: '打开 AI 助手' }).waitFor()
+  await page.screenshot({ path: 'results/assistant-real-launcher.png', fullPage: true })
+  await page.getByRole('button', { name: '打开 AI 助手' }).click()
+  await page.getByRole('dialog', { name: '循势 AI 助手' }).waitFor()
+  await page.getByText('尚未绑定 AI 助手', { exact: true }).waitFor()
+  assert.equal(await page.getByLabel('输入你的问题').isDisabled(), true, '未绑定时禁止调用')
+  assert.equal(await page.getByRole('button', { name: '选择 Agent' }).count(), 0, '聊天窗口顶部无下拉切换入口')
+  assert.equal(assistantListCalls, 1, '首次展开拉取 Agent 列表')
+
+  // 通过独立设置弹窗一对一绑定财报分析助手
+  await page.getByRole('button', { name: '收起助手' }).click()
+  await page.getByRole('button', { name: '打开设置' }).click()
+  await page.getByRole('dialog', { name: '循势设置' }).waitFor()
+  await page.getByRole('radio', { name: /财报分析助手/ }).check()
+  await page.screenshot({ path: 'results/assistant-settings-desktop.png', fullPage: true })
+  await page.getByRole('button', { name: '保存绑定' }).click()
+  await page.getByRole('dialog', { name: '循势设置' }).waitFor({ state: 'hidden' })
+  assert.equal(
+    await page.evaluate(() => localStorage.getItem('xunshi.assistant.agent.v1:owner')),
+    assistantAgentFixtures[1].id,
+    '绑定 Agent 按用户 ID 持久化',
+  )
+
+  await page.reload()
+  await page.getByRole('button', { name: '打开 AI 助手' }).click()
+  await page.locator('.agent-title').filter({ hasText: '财报分析助手' }).waitFor()
+  assert.equal(await page.getByLabel('输入你的问题').isDisabled(), false, '恢复有效绑定后可输入')
+
+  // 先成功发送一轮对话，再模拟原 Agent 停用返回 410：绝不自动跳到股票研究助手，原问题回填草稿
+  await page.getByLabel('输入你的问题').fill('先看下整体趋势')
+  await page.getByRole('button', { name: '发送消息' }).click()
+  await page.getByText('920 万股').waitFor()
+  assistantMessageStatus = 410
+  activeAssistantAgents = [assistantAgentFixtures[0]]
+  await page.getByLabel('输入你的问题').fill('这句在停用后发出')
+  await page.getByRole('button', { name: '发送消息' }).click()
+  await page.getByText('已绑定的 Agent 已停用或不可用', { exact: true }).waitFor()
+  assert.equal(await page.locator('.agent-title').textContent(), '循势助手', '停用后绝不自动切换到其他 Agent')
+  assert.equal(await page.getByLabel('输入你的问题').inputValue(), '这句在停用后发出', '停用后保留未发出的问题草稿')
+  assert.equal(await page.getByLabel('输入你的问题').isDisabled(), true, '停用后禁止继续调用')
+
+  // 打开设置手动更换绑定为股票研究助手，保留草稿
+  assistantMessageStatus = 200
+  activeAssistantAgents = assistantAgentFixtures
+  await page.getByRole('dialog', { name: '循势 AI 助手' }).getByRole('button', { name: '打开设置' }).click()
+  await page.getByRole('dialog', { name: '循势设置' }).waitFor()
+  await page.getByRole('radio', { name: /股票研究助手/ }).check()
+  await page.getByRole('button', { name: '保存绑定' }).click()
+  await page.locator('.agent-title').filter({ hasText: '股票研究助手' }).waitFor()
+  assert.equal(await page.getByLabel('输入你的问题').inputValue(), '这句在停用后发出', '更换绑定保留输入草稿')
+  await page.getByLabel('输入你的问题').fill('')
+
+  // 筛选页勾选单只股票自动关联
+  await page.getByLabel('选择 测试甲').click()
+  await page.getByRole('heading', { name: '想了解测试甲的哪些数据？' }).waitFor()
+
+  // 切到个股查询页自动关联并发送提问
+  const createsBeforeLookup = assistantCreatePayloads.length
+  await page.getByRole('link', { name: '测试甲', exact: true }).click()
+  await page.waitForURL('**/lookup?code=600519')
+  await page.getByText('B 区间已持续 16 天，尚未出现 S', { exact: true }).waitFor()
+  await page.getByRole('heading', { name: '想了解测试甲的哪些数据？' }).waitFor()
+  await page.getByLabel('输入你的问题').fill('最近两个交易日的量价有什么变化？')
+  await page.getByRole('button', { name: '发送消息' }).click()
+  await page.getByText('920 万股').waitFor()
+  assert.deepEqual(assistantCreatePayloads[createsBeforeLookup], {
+    agentId: assistantAgentFixtures[0].id,
+    title: '[循势] 测试甲 (600519)',
+    context: { kind: 'stock', code: '600519', date: '2026-09-10' },
+  }, '创建会话携带 [循势] 标题与严格 stock context')
+  assert.match(assistantMessagePayloads.at(-1).content, /600519/, '首条发往后端的消息携带页面股票上下文')
+  assert.equal(await page.locator('.md-link').getAttribute('href'), 'https://example.com/report')
+  await page.locator('.process-summary').click()
+  await page.getByText('已调用 联网搜索', { exact: true }).first().waitFor()
+  await page.screenshot({ path: 'results/assistant-real-desktop.png', fullPage: true })
+
+  // 模拟会话被删除（404）但 Agent 仍启用：不误判为 Agent 停用，点击重试开启新会话发送成功
+  const createsBeforeMissing = assistantCreatePayloads.length
+  assistantMessageStatus = 404
+  await page.getByLabel('输入你的问题').fill('会话丢失后重试')
+  await page.getByRole('button', { name: '发送消息' }).click()
+  await page.getByText('当前会话已不存在，点击重试将开启新会话。').waitFor()
+  await page.locator('.agent-title').filter({ hasText: '股票研究助手' }).waitFor()
+  assistantMessageStatus = 200
+  await page.getByRole('button', { name: '重试' }).click()
+  await page.waitForFunction(() => document.querySelectorAll('.assistant-answer').length >= 2)
+  assert.equal(assistantCreatePayloads.length, createsBeforeMissing + 1, '会话 404 重试后自动新建会话')
+
+  // P2-1 & P2-2：首轮 SSE 意外中断应标记失败并提供重试，且后续直接发新问题仍保留页面股票上下文
+  await page.getByRole('button', { name: '新对话' }).click()
+  assistantTruncateStream = true
+  await page.getByLabel('输入你的问题').fill('首轮中断测试')
+  await page.getByRole('button', { name: '发送消息' }).click()
+  await page.getByText('连接意外中断，回复尚未完成，请重试。').waitFor()
+  await page.getByRole('button', { name: '重试' }).waitFor()
+  assistantTruncateStream = false
+  const messagesBeforeFollowup = assistantMessagePayloads.length
+  await page.getByLabel('输入你的问题').fill('中断后直接发送的新问题')
+  await page.getByRole('button', { name: '发送消息' }).click()
+  await page.getByText('920 万股').waitFor()
+  assert.equal(assistantMessagePayloads.length, messagesBeforeFollowup + 1)
+  assert.match(assistantMessagePayloads.at(-1).content, /B 信号日：2026-08-26/, '首轮失败后下一轮仍携带 B 信号日上下文')
+
+  // P2-4：在个股页显式选择自由提问（取消关联），切换绑定 Agent 后仍保持未关联
+  await page.getByRole('button', { name: '新对话' }).click()
+  await page.getByLabel('关联股票').selectOption('')
+  await page.getByLabel('输入你的问题').fill('自由提问一轮')
+  await page.getByRole('button', { name: '发送消息' }).click()
+  await page.getByText('920 万股').waitFor()
+  await page.getByRole('button', { name: '打开设置' }).click()
+  await page.getByRole('radio', { name: /财报分析助手/ }).check()
+  await page.getByRole('button', { name: '保存绑定' }).click()
+  await page.locator('.agent-title').filter({ hasText: '财报分析助手' }).waitFor()
+  assert.equal(await page.getByLabel('关联股票').inputValue(), '', '切换 Agent 保留用户主动取消的空关联状态')
+
+  // P2-5：关联股票后输入超长消息应拦截并保留草稿，不得静默截断或发请求
+  await page.getByLabel('关联股票').selectOption('600519')
+  const messagesBeforeTooLong = assistantMessagePayloads.length
+  const overLimitText = '长'.repeat(9960)
+  await page.getByLabel('输入你的问题').fill(overLimitText)
+  await page.getByRole('button', { name: '发送消息' }).click()
+  await page.getByText(/输入内容过长/).waitFor()
+  assert.equal(await page.getByLabel('输入你的问题').inputValue(), overLimitText, '超长提示后完整保留草稿')
+  assert.equal(assistantMessagePayloads.length, messagesBeforeTooLong, '超长消息不得发往后端')
+  await page.getByLabel('输入你的问题').fill('')
+
+  // 收起并通过 SPA 导航跳转观察池：先选股再点「立即检查」更新为 S 已触发，首条消息须带最新状态
+  pools.owner = [{ ...one, id: one.code, entrySignalDate: '2026-08-26', status: 'watching', triggeredSignalDate: null, createdAt: '2026-08-26' }]
+  await page.getByRole('button', { name: '收起助手' }).click()
+  await page.getByRole('link', { name: '我的观察池' }).click()
+  await page.waitForURL('**/watchlist')
+  await page.getByText('持续观察', { exact: true }).first().waitFor()
+  await page.getByRole('button', { name: '打开 AI 助手' }).click()
+  await page.getByLabel('关联股票').selectOption('600519')
+  await page.getByRole('button', { name: '收起助手' }).click()
+  await page.getByRole('button', { name: '立即检查' }).click()
+  await page.getByText('S 已触发', { exact: true }).first().waitFor()
+  await page.getByRole('button', { name: '打开 AI 助手' }).click()
+  await page.getByLabel('输入你的问题').fill('现在状态是什么？')
+  await page.getByRole('button', { name: '发送消息' }).click()
+  await page.getByText('920 万股').first().waitFor()
+  assert.match(assistantMessagePayloads.at(-1).content, /S 已触发/, '首次发送携带观察池最新 S 触发状态')
+
+  // P2-6：横屏 667×375 与 844×390 下欢迎态不得把输入框和发送按钮挤出面板
+  await page.getByRole('button', { name: '新对话' }).click()
+  for (const viewport of [{ width: 667, height: 375 }, { width: 844, height: 390 }]) {
+    await page.setViewportSize(viewport)
+    const boxCheck = await page.evaluate(() => {
+      const input = document.querySelector('.composer-input')?.getBoundingClientRect()
+      const sendBtn = document.querySelector('.send-btn, .stop-btn')?.getBoundingClientRect()
+      return { inputBottom: input?.bottom ?? Infinity, btnBottom: sendBtn?.bottom ?? Infinity, vh: window.innerHeight }
+    })
+    assert.ok(boxCheck.inputBottom <= boxCheck.vh + 1 && boxCheck.btnBottom <= boxCheck.vh + 1, `${viewport.width}×${viewport.height} 横屏输入框与发送按钮完整可见`)
+  }
+  await page.screenshot({ path: 'results/assistant-landscape.png', fullPage: true })
+
+  // 手机端：顶栏设置入口 + 设置弹窗 + 全屏助手无横向溢出
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.getByRole('button', { name: '收起助手' }).click()
+  await page.locator('.mobile-settings-btn').waitFor()
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), '390px 含设置入口无横向溢出')
+  await page.locator('.mobile-settings-btn').click()
+  await page.getByRole('dialog', { name: '循势设置' }).waitFor()
+  await page.getByRole('button', { name: '取消' }).click()
+  await page.getByRole('button', { name: '打开 AI 助手' }).click()
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), '390px AI 助手全屏无横向溢出')
+  await page.screenshot({ path: 'results/assistant-real-mobile.png', fullPage: true })
+  await page.setViewportSize({ width: 1440, height: 1050 })
+
+  // 退出登录后入口与会话清除
+  await page.getByRole('button', { name: '收起助手' }).click()
+  await page.getByRole('button', { name: '退出', exact: true }).click()
+  await page.waitForURL('**/signals')
+  assert.equal(await page.getByRole('button', { name: '打开 AI 助手' }).count(), 0, '退出后立即隐藏 AI 助手')
+  assert.equal(await page.getByRole('button', { name: '打开设置' }).count(), 0, '退出后立即隐藏循势设置')
+  console.log('✓ AI 助手（仅管理员可见、独立设置一对一绑定、停用禁止调用不跳选且保留草稿、区分会话 404 与 Agent 410、SSE 中断与上下文保真、状态同步、空关联保留、长度校验、横屏及手机布局）')
 
   assert.deepEqual(errors, [])
   console.log('✓ 扫描失败、空态、窄屏筛选页与运行时检查')

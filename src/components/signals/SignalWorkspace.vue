@@ -5,7 +5,9 @@ import { useWatchlist } from '../../composables/useWatchlist'
 import { useAuth } from '../../composables/useAuth'
 import { useStockSectors } from '../../composables/useStockSectors'
 import { useStockPerformance } from '../../composables/useStockPerformance'
-import { formatTime } from '../../lib/domain'
+import { useRegisterAssistantStocks } from '../../composables/useAssistantContext'
+import { chinaToday, formatTime, validDate } from '../../lib/domain'
+import type { AssistantStockContext } from '../../types'
 import PageHeader from '../ui/PageHeader.vue'
 import EmptyState from '../ui/EmptyState.vue'
 import ScanForm from './ScanForm.vue'
@@ -18,6 +20,23 @@ const { today, date, mode, codesText, history, historyError, result, run, loadin
 const { sectors, failed: sectorsFailed, retry: retrySectors } = useStockSectors(rows)
 const { performance, failed: performanceFailed, retry: retryPerformance } = useStockPerformance(rows, date)
 const chosen = computed(() => rows.value.filter((item) => selected.value.includes(item.code)))
+const signalDate = computed(() => {
+  const candidate = result.value?.date ?? date.value
+  const currentToday = chinaToday()
+  return validDate(candidate, currentToday) ? candidate : currentToday
+})
+const toSignalStock = (item: { code: string; name: string }): AssistantStockContext => ({
+  code: item.code,
+  name: item.name,
+  date: signalDate.value,
+  signalDate: signalDate.value,
+  statusLabel: 'B 信号筛选命中',
+  sourcePage: 'signals',
+})
+useRegisterAssistantStocks({
+  autoStock: computed(() => (chosen.value.length === 1 ? toSignalStock(chosen.value[0]!) : null)),
+  candidates: computed(() => [...chosen.value, ...rows.value].map(toSignalStock)),
+})
 const progress = computed(() => run.value?.total ? Math.min(100, Math.round(run.value.checked / run.value.total * 100)) : 0)
 watch(pool.codes, (codes) => { selected.value = selected.value.filter((code) => !codes.has(code)) })
 watch(() => auth.state.user?.id, () => { selected.value = [] })

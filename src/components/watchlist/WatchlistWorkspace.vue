@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { NButton } from 'naive-ui'
 import { computed, shallowRef } from 'vue'
-import type { TableSortOrder } from '../../types'
+import type { AssistantStockContext, TableSortOrder } from '../../types'
 import { sortWatchlistRows } from '../../lib/watchlist-sort'
+import { chinaToday } from '../../lib/domain'
 import { useAuth } from '../../composables/useAuth'
 import { useWatchlist } from '../../composables/useWatchlist'
 import { useWatchlistReturns } from '../../composables/useWatchlistReturns'
+import { useRegisterAssistantStocks } from '../../composables/useAssistantContext'
 import PageHeader from '../ui/PageHeader.vue'
 import EmptyState from '../ui/EmptyState.vue'
 import WatchlistTable from './WatchlistTable.vue'
@@ -19,6 +21,24 @@ const sort = shallowRef<TableSortOrder>('none')
 const calculationNote = '检查覆盖入池信号日之后的历史 S 信号。距 B 点涨幅从 B 点后首个交易日的开盘价算起，算至 S 日收盘。尚未触发 S 时，算至最近已收盘交易日。'
 const visible = computed(() => pool.state.items.filter((item) => (filter.value === 'all' || item.status === filter.value) && `${item.code} ${item.name}`.toLowerCase().includes(search.value.trim().toLowerCase())))
 const ordered = computed(() => sortWatchlistRows(visible.value, bReturns.returns.value, sort.value))
+const watchlistCandidates = computed<AssistantStockContext[]>(() => {
+  if (!auth.state.user) return []
+  const currentToday = chinaToday()
+  return pool.state.items.map((item) => ({
+    code: item.code,
+    name: item.name,
+    date: currentToday,
+    signalDate: item.entrySignalDate,
+    statusLabel: item.status === 'triggered'
+      ? `S 已触发（${item.triggeredSignalDate ?? '见列表'}）`
+      : '持续观察（尚未触发 S）',
+    sourcePage: 'watchlist',
+  }))
+})
+useRegisterAssistantStocks({
+  autoStock: computed(() => null),
+  candidates: watchlistCandidates,
+})
 function toggleReturnSort() {
   const next: Record<TableSortOrder, TableSortOrder> = { none: 'descending', descending: 'ascending', ascending: 'none' }
   sort.value = next[sort.value]

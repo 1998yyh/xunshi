@@ -2,6 +2,26 @@
 
 每个任务的记录包含背景与目标、分支、具体变更及文件、影响范围、验证结果、风险与回退方式；涉及兼容性、迁移或操作步骤时一并说明。按日期倒序维护，同一任务的后续修改更新对应记录。
 
+## 2026-12-28 — 新增循势 AI 助手首版（左侧栏独立设置一对一绑定 Agent）
+
+- 分支：`feature/ai-assistant`（已合并至 `main` 并推送 `origin/main`）。
+- 需求背景与目标：在循势股票工作台内提供轻量级悬浮 AI 助手，首版仅对管理员账号（`role === 'admin'`，支持可选 `VITE_ASSISTANT_USERS` 白名单扩展）开放；Agent 的模型、提示词、工具与 MCP 继续统一在 Admin 管理。经评审确认改为**左侧栏底部独立「设置」一对一绑定 Agent**，聊天窗内不可来回切换；原 Agent 被停用或删除时直接暂停调用、绝不自动跳转到其他 Agent，并严格区分会话不存在（404）与 Agent 失效（410 / Agent 不在启用列表）。
+- 具体变更及文件：
+  - 代理与会话层：`vite.config.ts`（本机开发或显式配置 `AGENT_API_PROXY_TARGET` 时将 `/api/agents`、`/api/conversations`、`/api/stock-research/conversations` 代理至 `127.0.0.1:3001`，`online` 模式仍走远端 Nginx 分流）；`src/lib/browser-session.ts`（抽出 `open()` 供 SSE 流式请求复用统一 CSRF、401 与身份代际校验）；`src/types.ts`（补充助手 Agent、绑定状态 `AssistantBindingState`、股票上下文、消息固化 `agentName`、回合与流式事件类型）。
+  - 协议与安全工具层：`src/lib/sse.ts`（跨 chunk 分帧 SSE 解码器）、`src/lib/assistant-events.ts`（流式事件归约及工具调用前旁白/正文分离）、`src/lib/assistant-markdown.ts`（零 `v-html`、零新增依赖的结构化 Markdown 解析器，支持标题/列表/引用/GFM 表格/代码块并拦截 raw HTML 与非 `http(s)` 链接）、`src/lib/assistant-storage.ts`（按用户 ID 读写 `localStorage` 中的一对一绑定 ID，`resolveBoundAgent()` 严格返回 `unbound` / `unavailable` / `ready`，绝不自动选中首个或回退其他 Agent）、`src/lib/assistant-api.ts`（分页拉取启用 Agent、创建复盘会话及 SSE 流式消息接收）。
+  - 状态编排层：`src/composables/useAssistantContext.ts`（路由级股票上下文自动注册、去重与卸载/换号清理）、`src/composables/useAssistant.ts`（账号准入、独立设置弹窗 `saveBoundAgent` / `clearBoundAgent`、统一单一身份 `watcher` 消除刷新时重置与读取本地绑定的顺序竞态、创建会话附带 `[循势]` 标题便于 Admin 区分测试会话、每条助手消息固化 `agentName`、区分会话 404 与 Agent 410/删除——Agent 失效时保留原绑定 ID 并禁调、重置会话并回填未发出草稿，无可用绑定时禁用重试防丢字、SSE 断流/未完成工具校验、首轮成功后再置位 `contextPromptSent`、发送前及候选刷新时同步最新股票状态、`preserveStockChoice()` 保留主动取消的空关联、超长输入校验并保留草稿、以及退出与换号立即 abort 并清空内存态）。
+  - 界面与工作台接入：新增 `src/components/assistant/{AssistantWidget,AssistantSettingsDialog,AssistantHeader,AssistantEmptyState,AssistantMessageList,AssistantComposer,AssistantInline,AssistantMarkdown}.vue`（顶栏静态展示绑定 Agent 无切换下拉框；设置弹窗独立挂载 `<Teleport to="body">`；空态区支持 `min-height: 0; overflow-y: auto` 防横屏挤压输入框；输入区支持超长错误提示）；接入 `src/components/layout/AppShell.vue`（桌面端左侧栏底部与手机端顶栏右侧均提供仅管理员可见的「设置」入口，`/login` 页不挂载助手）、`src/components/signals/SignalWorkspace.vue`（单选股票自动关联，候选含勾选与当前列表）、`src/components/lookup/StockLookupWorkspace.vue`（查询个股自动关联，候选含近期查询）、`src/components/watchlist/WatchlistWorkspace.vue`（提供观察池候选股票列表）。配色严格沿用深蓝与冷灰，未使用绿色。
+  - 测试与文档：`tests/domain.test.ts` 新增 SSE、Markdown 安全解析、一对一 `resolveBoundAgent` 绑定解析、流式回合归约与 `isAssistantTurnComplete` 完整性断言；`tests/browser.mjs` 新增管理员可见性隔离、未绑定禁调、独立设置弹窗保存与刷新恢复、410 停用禁调不跳选且保留草稿、区分会话 404 重试自动新建会话、SSE 中断标记失败与首轮上下文保真、观察池状态刷新同步、切换 Agent 保留空关联、超长消息拦截与草稿保留、667×375/844×390 横屏输入框可见、`[循势]` 标题与严格 `stock` 上下文载荷、SSE 工具状态与表格/外链渲染、跨页保留、390px 手机端设置入口/弹窗/全屏助手无溢出及退出清理回归。
+- 影响范围：仅 `xunshi` 前端。不修改 `tuanzi-admin`、`tuanzii-agent-server`、`tuanzi-server-base`，不新增 npm 依赖，不影响访客与普通账号既有股票筛选、个股查询与观察池流程。
+- 验证方式与实际结果：
+  - `pnpm test`：通过（13/13 项单测全部通过）。
+  - `pnpm lint`：通过（`eslint src vite.config.ts --max-warnings 0`，0 error / 0 warning）。
+  - `pnpm build`：通过（`vue-tsc --noEmit && vite build` 成功）。
+  - `pnpm test:browser` 与 `TEST_DEPLOYMENT=1 pnpm test:browser`：均通过（默认路径与 `/xunshi/` 正式部署路径下全部既有与新增 AI 助手隔离回归通过，0 运行时错误）；已复核 `dist/index.html` 包含 `/xunshi/assets/`，并查看 `results/assistant-real-{launcher,desktop,mobile}.png`、`results/assistant-settings-desktop.png` 与 `results/assistant-landscape.png`。
+  - 未执行事项：代码合入后由 GitHub Actions 自动构建发布，提交前尚未进行线上真实对话实测，也未触发生产扫描或改动真实观察池。
+- 兼容性、迁移与操作步骤：无数据库迁移或新增 npm 依赖。接口契约沿用后端现有 `/api/agents` 与 `/api/stock-research/conversations`（`context` 严格仅含 `{ kind: 'general' }` 或 `{ kind: 'stock', code, date }`），前端请求统一走根路径 `/api/...`（与 Admin 共用 Nginx 的 Agent 分流规则）。本地双服务联调需同时启动 Base（3000）与 Agent 服务（3001）；上线后需确认生产 Nginx 已将 `/api/agents`、`/api/conversations` 与 `/api/stock-research/conversations` 转发至 `tuanzii-agent-server`。
+- 风险与回退方式：一对一 Agent 绑定按浏览器本地存储记忆，跨设备（电脑与手机）暂不同步；当前会话记录仅保留在内存中，整页刷新会清空当前对话；若已绑定的 Agent 被停用或删除，循势将暂停调用且不自动跳选，保留原绑定 ID 以便在 Admin 重新启用后点「重新检查」恢复。回退只需切回 `main` 或回滚 `feature/ai-assistant` 分支提交，无需数据回滚。
+
 ## 2026-12-16 — 观察池、信号筛选与个股查询增加同花顺备用
 
 - 前后端均在 `feature/watchlist-third-source` 分支开发。此前服务器请求东方财富和腾讯日线时曾同时失败，用户要求核实前复权价格后增加第三家来源。

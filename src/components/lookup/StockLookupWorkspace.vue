@@ -7,6 +7,9 @@ import { useWatchlist } from '../../composables/useWatchlist'
 import { useStockLookup } from '../../composables/useStockLookup'
 import { useStockSectors } from '../../composables/useStockSectors'
 import { useStockPerformance } from '../../composables/useStockPerformance'
+import { useRegisterAssistantStocks } from '../../composables/useAssistantContext'
+import { chinaToday, describeStockInterval, validDate } from '../../lib/domain'
+import type { AssistantStockContext } from '../../types'
 import PageHeader from '../ui/PageHeader.vue'
 import EmptyState from '../ui/EmptyState.vue'
 import StockSearchBar from './StockSearchBar.vue'
@@ -46,6 +49,41 @@ const currentPerformance = computed(() => (status.value ? performance.value.get(
 const watchItem = computed(() => {
   if (!auth.state.user || !status.value) return undefined
   return pool.state.items.find((item) => item.code === status.value!.stock.code)
+})
+
+const lookupAutoStock = computed<AssistantStockContext | null>(() => {
+  if (!status.value) return null
+  const currentToday = chinaToday()
+  const safeDate = validDate(status.value.asOfDate, currentToday) ? status.value.asOfDate : currentToday
+  const summary = describeStockInterval(status.value)
+  return {
+    code: status.value.stock.code,
+    name: status.value.stock.name,
+    date: safeDate,
+    signalDate: status.value.latestBDate,
+    statusLabel: `${summary.badge}（${summary.headline}）`,
+    sourcePage: 'lookup',
+  }
+})
+
+const lookupCandidates = computed<AssistantStockContext[]>(() => {
+  const currentToday = chinaToday()
+  const items: AssistantStockContext[] = []
+  if (lookupAutoStock.value) items.push(lookupAutoStock.value)
+  for (const stock of recentStocks.value) {
+    items.push({
+      code: stock.code,
+      name: stock.name,
+      date: currentToday,
+      sourcePage: 'lookup',
+    })
+  }
+  return items
+})
+
+useRegisterAssistantStocks({
+  autoStock: lookupAutoStock,
+  candidates: lookupCandidates,
 })
 
 const loginRedirect = computed(() =>
