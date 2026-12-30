@@ -8,8 +8,9 @@
 - `src/components/signals/{SignalWorkspace,SignalTable}.vue`、`src/components/watchlist/WatchlistTable.vue` 与 `src/style.css` 将股票名改为弹窗入口。`src/components/market/` 新增 `StockMarketDialog.vue`、`StockQuoteSummary.vue`、`StockIntradayChart.vue` 和 `intraday-options.ts`，分别处理切股、行情摘要、分钟线交互与图表配置。B/S 信号日期与行情时间分别标明，保留「个股信号」入口。
 - `src/lib/api.ts`、`src/types.ts` 接入需登录的 `GET /api/stock-market/intraday`。`src/lib/intraday.ts`、`src/composables/useStockIntraday.ts` 按账号记住 5、10 或 30 秒的选择，默认 10 秒。按上海交易时段刷新，后台和休市暂停，失败退避并提示旧行情。`src/composables/useWatchlist.ts` 在切换身份时先清空旧数据，避免取消新账号的列表请求。访客可继续查公开信号。
 - `package.json` 和 `pnpm-lock.yaml` 新增按需加载的 ECharts 6.1.0。`README.md`、`docs/sina-signals-migration.md` 更新使用方式和接口说明。原信号计算与观察池写入流程不变。新增环境配置、数据库迁移均不适用。
-- `tests/domain.test.ts`、`tests/browser.mjs` 和 `tests/intraday.browser.mjs` 覆盖交易日边界、切股、定时、限流、迟到响应、换号与触屏。`pnpm test` 17 项、`pnpm lint`、`pnpm build`、`pnpm test:browser`、`TEST_DEPLOYMENT=1 pnpm test:browser` 均通过。浏览器回归使用隔离数据。另以生产构建连接本机 Nest 行情模块，在模拟登录和列表下读取 000001 的 104 个真实分时点，两次开窗只请求一次上游。未触发生产扫描、改动真实观察池或部署。
-- 先发布配套 `tuanzi-server-base`，再运行 `pnpm install --frozen-lockfile` 并构建发布循势。行情源可能限流或延迟，对外展示前需核实授权。节假日已覆盖 2026 和 2027 年，后续按交易所公告维护。回退时先恢复前端及原锁文件，再按需撤回后端接口。
+- `tests/domain.test.ts`、`tests/browser.mjs` 和 `tests/intraday.browser.mjs` 覆盖交易日边界、切股、定时、限流、迟到响应、换号与触屏。`pnpm test` 17 项、`pnpm lint`、`pnpm build`、`pnpm test:browser`、`TEST_DEPLOYMENT=1 pnpm test:browser` 均通过。浏览器回归使用隔离数据。另以生产构建连接本机 Nest 行情模块，在模拟登录和列表下读取 000001 的 104 个真实分时点，两次开窗只请求一次上游。测试未触发生产扫描或改动真实观察池。
+- 2026-12-30 合并并推送 `main`。配套后端 `defa4be` 的健康检查通过后，[循势部署 #52669983148](https://github.com/1998yyh/xunshi/actions/runs/52669983148) 发布 `45e215b`。公网入口与发布目录的 HTML、分时图 JS 和 CSS 校验值一致。用 12 月 29 日的 63 条现有结果验证桌面和手机宽度下的访客弹窗、切股及返回列表。已登录的 Chrome 访问 000032，显示 12 月 29 日 B 信号与 12 月 30 日分时，默认 10 秒自动刷新。行情时间从 11:21:15 更新至 11:21:27，价格和分钟成交量随之变化，关闭后焦点回到原股票。
+- 后续升级先发布配套 `tuanzi-server-base`，再运行 `pnpm install --frozen-lockfile` 并构建发布循势。行情源可能限流或延迟，对外展示前需核实授权。节假日已覆盖 2026 和 2027 年，后续按交易所公告维护。回退时先恢复前端及原锁文件，再按需撤回后端接口。
 
 ## 2026-12-28 — 新增循势 AI 助手首版（左侧栏独立设置一对一绑定 Agent）
 
