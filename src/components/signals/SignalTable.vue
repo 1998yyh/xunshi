@@ -4,11 +4,13 @@ import { NCheckbox } from 'naive-ui'
 import type { Stock, StockSectors, StockPerformance } from '../../types'
 import StockSectorCells from './StockSectorCells.vue'
 import StockReturnCells from './StockReturnCells.vue'
+import StockMarketDialog from '../market/StockMarketDialog.vue'
 import SignalSortControls from './SignalSortControls.vue'
 import TableSortHeader from '../ui/TableSortHeader.vue'
 import { sortSignalRows, nextSignalSort, signalSortOrder, type SignalSort, type SignalSortColumn } from '../../lib/signal-sort'
 const selected = defineModel<string[]>({ required: true })
-const props = defineProps<{ rows: readonly Stock[]; sectors: ReadonlyMap<string, StockSectors>; performance: ReadonlyMap<string, StockPerformance>; authenticated: boolean; pooled: Set<string>; busy: boolean }>()
+const props = defineProps<{ rows: readonly Stock[]; signalDate: string; sectors: ReadonlyMap<string, StockSectors>; performance: ReadonlyMap<string, StockPerformance>; authenticated: boolean; pooled: Set<string>; busy: boolean }>()
+const marketIndex = shallowRef<number | null>(null)
 const sort = shallowRef<SignalSort>('default')
 const orderedRows = computed(() => sortSignalRows(props.rows, sort.value, props.performance, props.sectors))
 const available = computed(() => orderedRows.value.filter((item) => !props.pooled.has(item.code)))
@@ -58,7 +60,7 @@ function toggleSort(column: SignalSortColumn) { sort.value = nextSignalSort(sort
         </tr>
       </thead><tbody>
         <tr
-          v-for="item in orderedRows"
+          v-for="(item, index) in orderedRows"
           :key="item.code"
         >
           <td
@@ -72,12 +74,14 @@ function toggleSort(column: SignalSortColumn) { sort.value = nextSignalSort(sort
               @update:checked="toggle(item.code)"
             />
           </td><td>
-            <router-link
-              :to="{ path: '/lookup', query: { code: item.code } }"
+            <button
+              type="button"
+              aria-haspopup="dialog"
               class="stock-name stock-link"
+              @click="marketIndex = index"
             >
               {{ item.name || '未命名股票' }}
-            </router-link><span class="stock-code">{{ item.code }}</span>
+            </button><span class="stock-code">{{ item.code }}</span>
           </td>
           <StockReturnCells :value="performance.get(item.code)" />
           <StockSectorCells
@@ -97,14 +101,16 @@ function toggleSort(column: SignalSortColumn) { sort.value = nextSignalSort(sort
       </tbody>
     </table>
   </div>
+  <StockMarketDialog
+    v-if="marketIndex !== null"
+    :rows="orderedRows"
+    :initial-index="marketIndex"
+    :signal-date="signalDate"
+    @close="marketIndex = null"
+  />
 </template>
 
 <style scoped>
-.stock-link:hover {
-  color: var(--accent);
-  text-decoration: underline;
-}
-
 @media (max-width: 800px) {
   .data-table,
   tbody {

@@ -1,5 +1,32 @@
 export type TableSortOrder = 'none' | 'ascending' | 'descending'
 export interface Stock { code: string; market: string; name: string }
+export type IntradayInterval = 5 | 10 | 30
+export interface IntradayPoint {
+  time: string
+  price: number
+  average: number | null
+  volume: number
+}
+export interface IntradayQuote {
+  source: 'eastmoney-trends'
+  date: string
+  asOf: string | null
+  fetchedAt: string
+  prevClose: number
+  open: number | null
+  high: number | null
+  low: number | null
+  price: number
+  change: number
+  changePercent: number
+  points: IntradayPoint[]
+}
+export interface IntradayResponse {
+  code: string
+  quote: IntradayQuote | null
+  issue: 'busy' | 'blocked' | 'rate-limited' | 'unavailable' | null
+  retryAfterSeconds: number | null
+}
 export type SignalKind = 'B' | 'S' | 'OTHER'
 export type StockInterval = 'B' | 'S' | 'OTHER' | 'NONE'
 export interface StockSignalEventSummary { date: string; value: string; signal: SignalKind }

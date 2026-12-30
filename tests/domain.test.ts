@@ -8,6 +8,58 @@ import { createSseDecoder } from '../src/lib/sse.ts'
 import { parseAssistantMarkdown } from '../src/lib/assistant-markdown.ts'
 import { resolveBoundAgent } from '../src/lib/assistant-storage.ts'
 import { applyAssistantStreamEvent, createAssistantTurn, finishAssistantTurn, isAssistantTurnComplete, splitAssistantTurnBlocks } from '../src/lib/assistant-events.ts'
+import { chartData, intervalFromStorage, marketWindow, shanghaiTime, tradingNotice } from '../src/lib/intraday.ts'
+import type { IntradayQuote } from '../src/types.ts'
+
+test('分时刷新间隔只接受 5、10、30 秒，无效设置回退到 10 秒', () => {
+  for (const seconds of [5, 10, 30]) assert.equal(intervalFromStorage(String(seconds)), seconds)
+  for (const invalid of [null, '', '3', '0', '-10', '5.0', '5s', '3600']) assert.equal(intervalFromStorage(invalid), 10)
+})
+
+test('分时按北京时间定时，跳过午休、周末与跨年的休市日', () => {
+  const windowAt = (local: string) => marketWindow(Date.parse(local + '+08:00'))
+  assert.equal(windowAt('2026-12-30T09:29:59').phase, '未开盘')
+  assert.equal(windowAt('2026-12-30T09:30:00').phase, '交易中')
+  assert.equal(windowAt('2026-12-30T11:29:59').phase, '交易中')
+  assert.deepEqual(windowAt('2026-12-30T11:30:00'), { phase: '午间休市', next: Date.parse('2026-12-30T05:00:00Z') })
+  assert.equal(windowAt('2026-12-30T13:00:00').phase, '交易中')
+  assert.equal(windowAt('2026-12-30T14:59:59').phase, '交易中')
+  assert.equal(windowAt('2026-12-30T15:00:00').phase, '已休市')
+  assert.equal(windowAt('2026-12-31T15:00:00').next, Date.parse('2027-01-04T01:30:00Z'))
+  assert.equal(windowAt('2027-02-06T10:00:00').next, Date.parse('2027-02-15T01:30:00Z'))
+  assert.equal(windowAt('2026-10-01T13:30:00').phase, '已休市')
+  assert.equal(shanghaiTime('2026-12-30T02:15:03Z'), '10:15:03')
+})
+
+test('区分前一交易日、较早报价和当日有效快照，不把抓取时间当成行情时间', () => {
+  const now = Date.parse('2026-12-30T02:15:03Z')
+  const quote = { date: '2026-12-30', asOf: '2026-12-30T02:13:03Z' }
+  assert.equal(tradingNotice(quote, now), '')
+  assert.match(tradingNotice(quote, now + 1000), /2 分钟/)
+  assert.equal(tradingNotice({ ...quote, asOf: null }, now), '')
+  assert.match(tradingNotice(quote, now + 86400_000), /尚无今日行情/)
+})
+
+test('分时坐标以昨收为中心，不给午休和缺失分钟伪造行情，平盘轴仍有高度', () => {
+  const quote: IntradayQuote = {
+    source: 'eastmoney-trends', date: '2026-12-30', asOf: null, fetchedAt: '2026-12-30T05:00:20Z',
+    prevClose: 10, open: 10, high: 10, low: 10, price: 10, change: 0, changePercent: 0,
+    points: ['09:30', '11:30', '13:01'].map(time => ({ time, price: 10, average: null, volume: 0 })),
+  }
+  const flat = chartData(quote)
+  assert.equal(flat.labels.length, 241)
+  assert.equal(flat.labels.at(-1), '15:00')
+  assert.equal(flat.points[1], null)
+  assert.equal(flat.points[120]?.time, '11:30')
+  assert.equal(flat.points[121]?.time, '13:01')
+  assert.equal(flat.points[121]?.average, null)
+  assert.ok(flat.extent > 0)
+  quote.points.splice(2, 0, { time: '13:00', price: 8, average: 10, volume: 50 })
+  const falling = chartData(quote)
+  assert.equal(falling.labels.length, 242)
+  assert.equal(falling.points[121]?.time, '13:00')
+  assert.ok(falling.extent > 2)
+})
 
 test('上海跨日与合法日期校验', () => {
   assert.equal(chinaToday(new Date('2026-10-25T16:30:00Z')), '2026-10-26')

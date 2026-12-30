@@ -2,6 +2,15 @@
 
 每个任务的记录包含背景与目标、分支、具体变更及文件、影响范围、验证结果、风险与回退方式；涉及兼容性、迁移或操作步骤时一并说明。按日期倒序维护，同一任务的后续修改更新对应记录。
 
+## 2026-12-30 — 从信号筛选与观察池查看个股分时
+
+- 在 `feature/stock-intraday-dialog` 分支开发。用户需要在 B/S 列表内直接查看行情，保留筛选、勾选和滚动位置，同时控制刷新频率。
+- `src/components/signals/{SignalWorkspace,SignalTable}.vue`、`src/components/watchlist/WatchlistTable.vue` 与 `src/style.css` 将股票名改为弹窗入口。`src/components/market/` 新增 `StockMarketDialog.vue`、`StockQuoteSummary.vue`、`StockIntradayChart.vue` 和 `intraday-options.ts`，分别处理切股、行情摘要、分钟线交互与图表配置。B/S 信号日期与行情时间分别标明，保留「个股信号」入口。
+- `src/lib/api.ts`、`src/types.ts` 接入需登录的 `GET /api/stock-market/intraday`。`src/lib/intraday.ts`、`src/composables/useStockIntraday.ts` 按账号记住 5、10 或 30 秒的选择，默认 10 秒。按上海交易时段刷新，后台和休市暂停，失败退避并提示旧行情。`src/composables/useWatchlist.ts` 在切换身份时先清空旧数据，避免取消新账号的列表请求。访客可继续查公开信号。
+- `package.json` 和 `pnpm-lock.yaml` 新增按需加载的 ECharts 6.1.0。`README.md`、`docs/sina-signals-migration.md` 更新使用方式和接口说明。原信号计算与观察池写入流程不变。新增环境配置、数据库迁移均不适用。
+- `tests/domain.test.ts`、`tests/browser.mjs` 和 `tests/intraday.browser.mjs` 覆盖交易日边界、切股、定时、限流、迟到响应、换号与触屏。`pnpm test` 17 项、`pnpm lint`、`pnpm build`、`pnpm test:browser`、`TEST_DEPLOYMENT=1 pnpm test:browser` 均通过。浏览器回归使用隔离数据。另以生产构建连接本机 Nest 行情模块，在模拟登录和列表下读取 000001 的 104 个真实分时点，两次开窗只请求一次上游。未触发生产扫描、改动真实观察池或部署。
+- 先发布配套 `tuanzi-server-base`，再运行 `pnpm install --frozen-lockfile` 并构建发布循势。行情源可能限流或延迟，对外展示前需核实授权。节假日已覆盖 2026 和 2027 年，后续按交易所公告维护。回退时先恢复前端及原锁文件，再按需撤回后端接口。
+
 ## 2026-12-28 — 新增循势 AI 助手首版（左侧栏独立设置一对一绑定 Agent）
 
 - 分支：`feature/ai-assistant`（已合并至 `main` 并推送 `origin/main`）。

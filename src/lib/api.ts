@@ -1,6 +1,8 @@
 import { request } from './http'
+import type { IntradayInterval, IntradayResponse } from '../types'
 import type { AddResponse, HistoryDate, ScanResponse, ScanRun, Signals, Stock, StockSectors, StockPerformance, StockSignalStatus, WatchItem, WatchlistCheckResponse, WatchlistReturn } from '../types'
 export const stockApi = {
+  intraday: (code: string, interval: IntradayInterval, signal?: AbortSignal) => request<IntradayResponse>(`/stock-market/intraday?code=${encodeURIComponent(code)}&interval=${interval}`, { signal }),
   searchStocks: (q: string, limit = 15, signal?: AbortSignal) => request<{ items: Stock[] }>(`/stock-signals/stocks?q=${encodeURIComponent(q)}&limit=${limit}`, { signal }),
   stockStatus: (query: string, refresh = false, signal?: AbortSignal) => request<StockSignalStatus>(`/stock-signals/status?query=${encodeURIComponent(query)}${refresh ? '&refresh=true' : ''}`, { signal }),
   performance: (date: string, codes: string[], signal?: AbortSignal) => request<{ items: StockPerformance[] }>(`/stock-signals/performance?date=${encodeURIComponent(date)}&codes=${encodeURIComponent(codes.join(','))}`, { signal }),

@@ -27,10 +27,10 @@ async function load() {
     if (seq === query && revision === session.revision) state.error = error instanceof Error ? error.message : '观察池加载失败'
   } finally { if (seq === query) state.loading = false }
 }
-// 身份变化先清空个人数据，再查询新账户，旧响应不得回填。
+// 同一轮身份切换时先清空旧清单，避免稍后取消新账号已经开始的加载。
 watch(() => session.revision, () => {
   stopQuery(); state.items = []; state.error = ''; state.message = ''; state.busy = false
-})
+}, { flush: 'sync' })
 watch(() => session.user?.id, () => { if (session.user) void load() }, { immediate: true })
 async function mutate(action: () => Promise<{ items: WatchItem[]; message: string }>) {
   if (!session.user || state.busy) return

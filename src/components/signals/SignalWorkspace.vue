@@ -206,6 +206,7 @@ async function add() { if (result.value && chosen.value.length) await pool.add(c
       v-else-if="rows.length && result"
       v-model="selected"
       :rows="rows"
+      :signal-date="result.date"
       :sectors="sectors"
       :performance="performance"
       :authenticated="!!auth.state.user"

@@ -4,7 +4,22 @@ import { createServer } from 'vite'
 import net from 'node:net'
 const probe = net.createServer(); await new Promise(resolve => probe.listen(0, '127.0.0.1', resolve)); const testPort = probe.address().port; await new Promise(resolve => probe.close(resolve))
 import { chromium } from 'playwright'
-const server = await createServer({ mode: process.env.TEST_DEPLOYMENT ? 'production' : 'test', server: { host: '127.0.0.1', port: testPort, strictPort: true } })
+import { testIntraday } from './intraday.browser.mjs'
+const server = await createServer({
+  mode: process.env.TEST_DEPLOYMENT ? 'production' : 'test',
+  server: { host: '127.0.0.1', port: testPort, strictPort: true },
+  plugins: [{
+    name: 'isolate-browser-test-api',
+    configureServer(server) {
+      // 页面跳转或关闭可能与 Playwright 取消请求同时发生。漏网请求也不能发到开发代理。
+      server.middlewares.use((request, response, next) => {
+        if (!/^\/(?:xunshi\/)?api(?:\/|\?|$)/.test(request.url ?? '')) return next()
+        response.writeHead(503, { 'Content-Type': 'application/json' })
+        response.end(JSON.stringify({ message: '浏览器测试未匹配接口' }))
+      })
+    },
+  }],
+})
 let browser, page, releaseRemove, releaseSectors, releasePerformance
 try {
   await server.listen()
@@ -183,6 +198,7 @@ try {
       return route.fulfill({ status: 200, contentType: 'text/event-stream; charset=utf-8', body: sse })
     }
     if (path === '/stock-signals/dates') return reply(historyEntries)
+    if (path === '/stock-market/intraday') return reply({ code: url.searchParams.get('code'), quote: null, issue: 'unavailable', retryAfterSeconds: 10 })
     if (path === '/stock-signals/stocks') {
       const q = (url.searchParams.get('q') || '').trim().toLowerCase()
       const items = lookupCatalog.filter((item) => item.code.includes(q.replace(/^(?:sh|sz)/, '')) || item.name.toLowerCase().includes(q))
@@ -926,7 +942,9 @@ try {
   pools.bob = []
   await page.setViewportSize({ width: 1440, height: 1050 })
   await page.goto(`${base}signals?date=2026-09-10`)
-  await page.getByRole('link', { name: '测试甲', exact: true }).click()
+  await page.getByRole('button', { name: '测试甲', exact: true }).click()
+  await page.getByRole('heading', { name: '登录后查看分时行情' }).waitFor()
+  await page.getByRole('link', { name: '个股信号 →' }).click()
   await page.waitForURL('**/lookup?code=600519')
   await page.getByText('B 区间已持续 15 天，尚未出现 S', { exact: true }).waitFor()
   await page.getByText('当前处于 B 区间', { exact: true }).waitFor()
@@ -1047,7 +1065,8 @@ try {
 
   // 切到个股查询页自动关联并发送提问
   const createsBeforeLookup = assistantCreatePayloads.length
-  await page.getByRole('link', { name: '测试甲', exact: true }).click()
+  await page.getByRole('button', { name: '测试甲', exact: true }).click()
+  await page.getByRole('link', { name: '个股信号 →' }).click()
   await page.waitForURL('**/lookup?code=600519')
   await page.getByText('B 区间已持续 16 天，尚未出现 S', { exact: true }).waitFor()
   await page.getByRole('heading', { name: '想了解测试甲的哪些数据？' }).waitFor()
@@ -1168,6 +1187,7 @@ try {
 
   assert.deepEqual(errors, [])
   console.log('✓ 扫描失败、空态、窄屏筛选页与运行时检查')
+  await testIntraday(browser, base)
 } catch (error) {
   await mkdir('results', { recursive: true })
   if (page) { await page.screenshot({ path: 'results/failure.png', fullPage: true }); console.error(await page.locator('body').innerText()) }

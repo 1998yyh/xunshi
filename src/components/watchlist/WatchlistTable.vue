@@ -5,9 +5,11 @@ import type { TableSortOrder, WatchItem, WatchlistReturn } from '../../types'
 import TableSortHeader from '../ui/TableSortHeader.vue'
 import EmptyState from '../ui/EmptyState.vue'
 import WatchlistReturnCell from './WatchlistReturnCell.vue'
+import StockMarketDialog from '../market/StockMarketDialog.vue'
 defineProps<{ items: readonly WatchItem[]; busy: boolean; sort: TableSortOrder; returns: ReadonlyMap<string, WatchlistReturn> }>()
 const emit = defineEmits<{ remove: [id: string]; 'toggle-sort': [] }>()
 const confirming = shallowRef('')
+const marketIndex = shallowRef<number | null>(null)
 function confirm(id: string) { confirming.value = ''; emit('remove', id) }
 </script>
 <template>
@@ -29,12 +31,19 @@ function confirm(id: string) { confirming.value = ''; emit('remove', id) }
         </tr>
       </thead><tbody>
         <tr
-          v-for="item in items"
+          v-for="(item, index) in items"
           :key="item.id"
           :class="{ 'triggered-row': item.status === 'triggered', 'has-signal-date': item.triggeredSignalDate }"
         >
           <td class="stock-identity">
-            <strong class="stock-name">{{ item.name || '未命名股票' }}</strong>
+            <button
+              type="button"
+              aria-haspopup="dialog"
+              class="stock-name stock-link"
+              @click="marketIndex = index"
+            >
+              {{ item.name || '未命名股票' }}
+            </button>
             <span class="stock-code">{{ item.market.toUpperCase() }} {{ item.code }}</span>
           </td>
           <td class="entry-date mono">
@@ -96,6 +105,12 @@ function confirm(id: string) { confirming.value = ''; emit('remove', id) }
     v-else
     title="没有符合条件的股票"
     description="调整搜索内容或切换状态筛选。"
+  />
+  <StockMarketDialog
+    v-if="marketIndex !== null"
+    :rows="items"
+    :initial-index="marketIndex"
+    @close="marketIndex = null"
   />
 </template>
 

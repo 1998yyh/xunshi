@@ -494,6 +494,18 @@ small {
   color:var(--ink);
   font-size:12px
 }
+.stock-link {
+  border:0;
+  padding:0;
+  background:transparent;
+  color:var(--accent);
+  text-align:left;
+  line-height:1.5
+}
+.stock-link:hover,.stock-link:focus-visible {
+  text-decoration:underline;
+  text-underline-offset:3px
+}
 .stock-code {
   display:block;
   color:var(--muted);

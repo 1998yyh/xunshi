@@ -5,6 +5,9 @@ settings:
 importers:
   .:
     dependencies:
+      echarts:
+        specifier: 6.1.0
+        version: 6.1.0
       naive-ui:
         specifier: 2.44.1
         version: 2.44.1(vue@3.5.40(typescript@5.9.3))
@@ -2426,6 +2429,15 @@ packages:
   "@juggle/resize-observer@3.4.0":
     resolution:
       integrity: sha512-dfLbk+PwWvFzSxwk3n5ySL0hfBog779o8h68wK/7/APo/7cgyWp5jcXockbxdk5kFRkbeXWm4Fbi9FrdN381sA==
+  echarts@6.1.0:
+    resolution:
+      integrity: sha512-q0yaFPggC9FUdsWH4blavRWFmxdrIodbkoKNAjJudAI6CA9gNPxHtV2RcZNEepZVlk4yvBYkOkbk6HIVpIyHZA==
+  tslib@2.3.0:
+    resolution:
+      integrity: sha512-N82ooyxVNm6h1riLCoyS9e3fuJ3AMG2zIZs2Gd1ATcSFjSA23Q0fzjjZeh0jbJvWVDZ0cJT8yaNNaaXHzueNjg==
+  zrender@6.1.0:
+    resolution:
+      integrity: sha512-oEGMDB6pOP2S6OwRR4PdVv610zrjnA3Bh+JnSG12fYJlBKjtNAoEb5fSUoCOOINlH96I2fU38/A2UpRKs67xYQ==
 snapshots:
   "@babel/generator@8.0.5":
     dependencies:
@@ -4063,3 +4075,11 @@ snapshots:
   "@emotion/hash@0.8.0": {}
   csstype@3.0.11: {}
   "@juggle/resize-observer@3.4.0": {}
+  echarts@6.1.0:
+    dependencies:
+      tslib: 2.3.0
+      zrender: 6.1.0
+  tslib@2.3.0: {}
+  zrender@6.1.0:
+    dependencies:
+      tslib: 2.3.0
