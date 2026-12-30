@@ -10,6 +10,7 @@
 - `tests/domain.test.ts`、`tests/browser.mjs` 覆盖交易日、来源、缺口、按条重试、页面唤醒和移除缓存。`pnpm test` 19 项、`pnpm lint`、`pnpm build`、`pnpm test:browser` 和 `TEST_DEPLOYMENT=1 pnpm test:browser` 通过。两轮浏览器测试均使用隔离接口，未操作真实观察池或部署服务。
 - `README.md` 与 `docs/sina-signals-migration.md` 记录兼容和操作步骤。原接口可用，新增字段只影响 `/api/stock-watchlist/returns`。先发布前端，再由后端部署流程执行 `2026-12-30-watchlist-daily-cache.sql` 并升级服务。浏览器本地数据迁移、新增依赖和配置均不适用。
 - 历史缺口需等待行情恢复，分时原价无法还原过去的复权价。后端已有收盘数据才可展示，时间检查依赖交易日历。回退时先恢复后端再回退本次前端提交，可保留后端新增表。
+- 2026-12-30 合并并推送 `main`。[循势部署 #52692076857](https://github.com/1998yyh/xunshi/actions/runs/52692076857) 发布 `e44d9d0`，随后上线配套后端 `0d39818`。公网观察池入口和 17 个静态资源的 SHA-256 均与本地构建一致。以隔离接口对该生产构建运行完整浏览器回归，桌面与手机布局、缺口与未复权提示、采集后补查和分时弹窗全部通过。未在真实登录会话中验证涨幅，未触发生产扫描或增删真实观察池条目。
 
 ## 2026-12-30 — 从信号筛选与观察池查看个股分时
 
