@@ -2,6 +2,15 @@
 
 每个任务的记录包含背景与目标、分支、具体变更及文件、影响范围、验证结果、风险与回退方式；涉及兼容性、迁移或操作步骤时一并说明。按日期倒序维护，同一任务的后续修改更新对应记录。
 
+## 2026-12-30 — 观察池日线缓存与涨幅状态
+
+- 在 `feature/watchlist-daily-cache` 分支开发。分时能显示时，历史日线仍可能中断。观察池需要区分盘中等待、历史缺口和延迟，准确说明可用价格的来源与日期。
+- `src/types.ts` 和 `src/lib/domain.ts` 增加观察池专用的分时收盘来源、未复权口径和可选缓存状态。`src/components/watchlist/WatchlistReturnCell.vue` 和 `WatchlistWorkspace.vue` 标出实际开收盘日、未复权来源和更新延迟。缺价格时显示具体原因，保持原有排序、筛选和分时弹窗行为。
+- `src/lib/watchlist-return-cache.ts`、`src/composables/useWatchlistReturns.ts` 和 `src/lib/intraday.ts` 校验来源与复权口径，缺口或延迟时允许重试。可见页面在交易日上海时间 09:30、15:15、17:15 按需检查，隐藏时暂停。沿用账号隔离、移除后清除缓存和卸载取消机制，迟到响应还要核对完整清单。
+- `tests/domain.test.ts`、`tests/browser.mjs` 覆盖交易日、来源、缺口、按条重试、页面唤醒和移除缓存。`pnpm test` 19 项、`pnpm lint`、`pnpm build`、`pnpm test:browser` 和 `TEST_DEPLOYMENT=1 pnpm test:browser` 通过。两轮浏览器测试均使用隔离接口，未操作真实观察池或部署服务。
+- `README.md` 与 `docs/sina-signals-migration.md` 记录兼容和操作步骤。原接口可用，新增字段只影响 `/api/stock-watchlist/returns`。先发布前端，再由后端部署流程执行 `2026-12-30-watchlist-daily-cache.sql` 并升级服务。浏览器本地数据迁移、新增依赖和配置均不适用。
+- 历史缺口需等待行情恢复，分时原价无法还原过去的复权价。后端已有收盘数据才可展示，时间检查依赖交易日历。回退时先恢复后端再回退本次前端提交，可保留后端新增表。
+
 ## 2026-12-30 — 从信号筛选与观察池查看个股分时
 
 - 在 `feature/stock-intraday-dialog` 分支开发。用户需要在 B/S 列表内直接查看行情，保留筛选、勾选和滚动位置，同时控制刷新频率。

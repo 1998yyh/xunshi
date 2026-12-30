@@ -27,6 +27,20 @@ function tradingDay(localMidnight: number) {
   return !closures.some(([from, to]) => from <= date && date <= to)
 }
 
+/** 开盘及两轮收盘采集后检查观察池，不做高频轮询。 */
+export function nextWatchlistCheck(now: number) {
+  let localDay = Math.floor((now + offset) / dayMs) * dayMs
+  while (true) {
+    if (tradingDay(localDay)) {
+      for (const minute of [570, 915, 1035]) {
+        const at = localDay - offset + minute * minuteMs
+        if (at > now) return at
+      }
+    }
+    localDay += dayMs
+  }
+}
+
 /** next 是下一次状态切换的时间戳。休市仅设一个开市唤醒器，不轮询接口。 */
 export function marketWindow(now: number) {
   const localMidnight = Math.floor((now + offset) / dayMs) * dayMs

@@ -1,12 +1,13 @@
-import type { QuoteSource, SignalKind, StockSignalStatus } from '../types'
+import type { SignalKind, StockSignalStatus, WatchlistPriceSource } from '../types'
 
-const quoteLabels: Record<QuoteSource, string> = {
+const quoteLabels: Record<WatchlistPriceSource, string> = {
   eastmoney: '东方财富',
   tencent: '腾讯备用',
   ths: '同花顺备用',
+  'eastmoney-trends': '分时收盘',
 }
 
-export function quoteSourceLabel(source: QuoteSource): string {
+export function quoteSourceLabel(source: WatchlistPriceSource): string {
   return Object.hasOwn(quoteLabels, source) ? quoteLabels[source] : ''
 }
 

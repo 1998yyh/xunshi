@@ -18,7 +18,7 @@ const bReturns = useWatchlistReturns(computed(() => pool.state.items))
 const filter = shallowRef<'all' | 'watching' | 'triggered'>('all')
 const search = shallowRef('')
 const sort = shallowRef<TableSortOrder>('none')
-const calculationNote = '检查覆盖入池信号日之后的历史 S 信号。距 B 点涨幅从 B 点后首个交易日的开盘价算起，算至 S 日收盘。尚未触发 S 时，算至最近已收盘交易日。'
+const calculationNote = '检查入池信号日之后的 S 信号。涨幅从 B 点后首个交易日开盘算至 S 日收盘，未触发 S 时算至最近收盘。优先使用前复权日线，分时收盘价单独标注未复权。更新延迟时以列出的收盘日期为准。'
 const visible = computed(() => pool.state.items.filter((item) => (filter.value === 'all' || item.status === filter.value) && `${item.code} ${item.name}`.toLowerCase().includes(search.value.trim().toLowerCase())))
 const ordered = computed(() => sortWatchlistRows(visible.value, bReturns.returns.value, sort.value))
 const watchlistCandidates = computed<AssistantStockContext[]>(() => {

@@ -22,7 +22,9 @@ function isFreshEntry(entry: CachedReturn | null): entry is CachedReturn {
   const value = entry?.value
   return typeof entry?.key === 'string' && Number.isFinite(entry.expiresAt) && entry.expiresAt > Date.now()
     && typeof value?.id === 'string' && typeof value.code === 'string' && typeof value.entrySignalDate === 'string'
-    && value.adjustment === 'qfq' && quoteSourceLabel(value.source) !== ''
+    && quoteSourceLabel(value.source) !== ''
+    && (value.source === 'eastmoney-trends' ? value.adjustment === 'none' : value.adjustment === 'qfq')
+    && (value.dailyState === undefined || ['cached', 'stale', 'incomplete'].includes(value.dailyState))
     && [value.returnPercent, value.entryOpenPrice, value.exitClosePrice].every(v => v === null || Number.isFinite(v))
     && [value.entryPriceDate, value.exitPriceDate, value.reason].every(v => v === null || typeof v === 'string')
 }
@@ -62,17 +64,22 @@ export function pruneReturnCache(items: readonly WatchItem[]) {
   if (entries.size !== before) persist()
 }
 
+export function canRetryReturn(value: WatchlistReturn) {
+  return value.reason === '行情暂不可用' || value.dailyState === 'incomplete' || value.dailyState === 'stale'
+}
+
 export function cachedReturn(item: WatchItem, retryFailed: boolean) {
   const entry = entries.get(returnKey(item))
   if (!entry || entry.expiresAt <= Date.now()) return undefined
-  if (retryFailed && entry.value.reason === '行情暂不可用') return undefined
+  if (retryFailed && canRetryReturn(entry.value)) return undefined
   return entry.value
 }
 
 function expiresAt(value: WatchlistReturn, startedAt: number) {
-  if (value.exitKind === 's_close' && value.returnPercent !== null) return startedAt + day
+  if (value.exitKind === 's_close' && value.returnPercent !== null && value.adjustment === 'qfq' && !canRetryReturn(value)) return startedAt + day
   let ttl = 5 * minute
-  if (value.returnPercent === null) ttl = value.reason === '行情暂不可用' ? 5000 : minute
+  if (canRetryReturn(value)) ttl = 5000
+  else if (value.returnPercent === null) ttl = minute
   // 日线口径按上海开盘、收盘和跨日变化，盘中请求不能缓存到收盘后。
   const today = chinaToday(new Date(startedAt))
   const midnight = Date.parse(today + 'T00:00:00+08:00')

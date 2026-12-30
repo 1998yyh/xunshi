@@ -30,16 +30,28 @@ const basisText = computed(() => {
 const sourceLabel = computed(() => {
   const item = props.value
   if (!item || item.returnPercent === null) return ''
-  return quoteSourceLabel(item.source)
+  const source = quoteSourceLabel(item.source)
+  return item.adjustment === 'none' ? `${source} · 未复权` : source
+})
+
+const sourceNote = computed(() => {
+  if (!sourceLabel.value) return ''
+  const item = props.value
+  if (item?.dailyState === 'stale') return `${sourceLabel.value} · 更新延迟`
+  if (item?.dailyState === 'cached' && item.adjustment === 'qfq') return `${sourceLabel.value} · 已缓存`
+  return sourceLabel.value
 })
 
 const detailTitle = computed(() => {
   const item = props.value
-  if (!item || item.returnPercent === null) return ''
-  const sourceText = sourceLabel.value ? `${sourceLabel.value}前复权` : ''
+  if (!item) return ''
+  if (item.dailyState === 'incomplete') return '缺少可核对的连续日线，补齐后再计算涨幅'
+  if (item.returnPercent === null) return ''
+  const sourceText = item.adjustment === 'qfq' && sourceLabel.value ? `${sourceLabel.value}前复权` : sourceLabel.value
   const entryText = item.entryPriceDate && item.entryOpenPrice !== null ? `${item.entryPriceDate} 开盘 ${item.entryOpenPrice}` : ''
   const exitText = item.exitPriceDate && item.exitClosePrice !== null ? `${item.exitPriceDate} 收盘 ${item.exitClosePrice}` : ''
-  return [entryText, exitText, sourceText].filter(Boolean).join(' · ')
+  const note = item.dailyState === 'stale' ? '最新收盘价暂缺，显示上次可核对的涨幅' : ''
+  return [entryText, exitText, sourceText, note].filter(Boolean).join(' · ')
 })
 </script>
 
@@ -62,9 +74,9 @@ const detailTitle = computed(() => {
       class="return-meta"
     >{{ basisText }}</small>
     <small
-      v-if="sourceLabel"
+      v-if="sourceNote"
       class="return-source"
-    >{{ sourceLabel }}</small>
+    >{{ sourceNote }}</small>
   </td>
 </template>
 

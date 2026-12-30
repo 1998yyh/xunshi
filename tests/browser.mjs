@@ -573,6 +573,9 @@ try {
   console.log('✓ 观察池增删、状态筛选、搜索、S 检查与手机布局')
 
   // 比较实际布局，覆盖确认操作、提示切换及慢请求引起的跳动。
+  const cachedWatchIds = () => page.evaluate(() =>
+    (JSON.parse(sessionStorage.getItem('xunshi.watchlist-returns.v1') ?? 'null')?.entries ?? [])
+      .map(entry => entry.value.id).sort())
   const watchlistLayout = () => page.evaluate(() => {
     const rect = (element) => {
       const { x, y, width, height } = element.getBoundingClientRect()
@@ -589,6 +592,8 @@ try {
     await page.setViewportSize({ width, height: 1050 })
     await page.reload()
     await page.getByRole('button', { name: '移除 测试甲', exact: true }).waitFor()
+    await page.locator('.watchlist-scroll .return-source').last().waitFor()
+    assert.deepEqual(await cachedWatchIds(), [one.code, two.code].sort())
     const initial = await watchlistLayout()
     await page.getByRole('button', { name: '移除 测试甲', exact: true }).click()
     assert.deepEqual(await watchlistLayout(), initial, `${width}px：展开确认不得改变列宽或行高`)
@@ -607,6 +612,7 @@ try {
     await page.getByRole('alert').filter({ hasText: '移除失败，请稍后重试' }).waitFor()
     assert.deepEqual(await watchlistLayout(), initial, `${width}px：错误提示不得推移列表`)
     assert.equal(pools.alice.length, 2, '失败时保留原数据')
+    assert.deepEqual(await cachedWatchIds(), [one.code, two.code].sort(), '移除失败时原缓存继续有效')
 
     denyRemove = false
     removeGate = new Promise((resolve) => { releaseRemove = resolve })
@@ -620,6 +626,7 @@ try {
     await page.getByRole('status').filter({ hasText: '已从观察池移除' }).waitFor()
     assert.equal(await page.getByRole('button', { name: '移除 测试甲', exact: true }).count(), 0)
     assert.equal(pools.alice.length, 1)
+    assert.deepEqual(await cachedWatchIds(), [two.code], '成功移除只清除该条目的个人缓存')
     const afterRemoval = await watchlistLayout()
     assert.deepEqual(afterRemoval.heading, initial.heading, `${width}px：移除后清单标题位置稳定`)
     assert.deepEqual(afterRemoval.toolbar, initial.toolbar, `${width}px：移除后筛选栏位置稳定`)
@@ -628,6 +635,7 @@ try {
     await page.getByRole('button', { name: '移除 测试乙', exact: true }).click()
     await page.getByRole('button', { name: '确认移除', exact: true }).click()
     await page.getByRole('heading', { name: '你的观察池还是空的' }).waitFor()
+    assert.deepEqual(await cachedWatchIds(), [], '移除末项后清空涨幅缓存')
   }
   console.log('✓ 桌面与手机移除确认、取消、切换行、失败、慢请求、成功及末项空态的布局回归')
 
@@ -707,6 +715,68 @@ try {
   assert.deepEqual(returnRequests.splice(0), [[cachedB]], '网络中断不能被持久化为行情缺失')
   await page.clock.setSystemTime(new Date(priorTime))
   console.log('✓ 距 B 点涨幅刷新零请求、状态变化、收盘边界、两种有效期及失败重试')
+
+  const dailyA = 'daily-600519', dailyB = 'daily-000001'
+  pools.alice = [one, two].map(item => ({ ...item, id: 'daily-' + item.code, entrySignalDate: '2026-09-10', status: 'watching', triggeredSignalDate: null }))
+  watchReturnOverrides.set(dailyA, { source: 'eastmoney-trends', adjustment: 'none', dailyState: 'cached' })
+  watchReturnOverrides.set(dailyB, { dailyState: 'incomplete', returnPercent: null, reason: '历史日线待补齐' })
+  returnRequests.length = 0
+  await page.reload()
+  const firstDaily = cachedRow(one.name).locator('.return-cell')
+  const secondDaily = cachedRow(two.name).locator('.return-cell')
+  await firstDaily.getByText('分时收盘 · 未复权', { exact: true }).waitFor()
+  assert.doesNotMatch(await firstDaily.getAttribute('title'), /前复权/)
+  await secondDaily.getByText('历史日线待补齐', { exact: true }).waitFor()
+  assert.deepEqual(returnRequests.splice(0), [[dailyA, dailyB]])
+  watchReturnOverrides.set(dailyB, { dailyState: 'stale' })
+  await retryReturns.click()
+  await secondDaily.getByText('腾讯备用 · 更新延迟', { exact: true }).waitFor()
+  assert.match(await secondDaily.getAttribute('title'), /2026-09-14 收盘 19.3.*最新收盘价暂缺/)
+  assert.deepEqual(returnRequests.splice(0), [[dailyB]])
+  watchReturnOverrides.set(dailyB, { dailyState: 'cached' })
+  await page.reload()
+  await firstDaily.getByText('分时收盘 · 未复权', { exact: true }).waitFor()
+  await retryReturns.click()
+  await secondDaily.getByText('腾讯备用 · 已缓存', { exact: true }).waitFor()
+  assert.deepEqual(returnRequests.splice(0), [[dailyB]], '重试或刷新时保留已核对的分时收盘，仅重查缺口')
+  assert.equal(await retryReturns.count(), 0)
+  pools.alice[1].entrySignalDate = '2026-09-11'
+  watchReturnOverrides.set(dailyB, { returnPercent: null, reason: '待今日收盘' })
+  await page.reload()
+  await secondDaily.getByText('待今日收盘', { exact: true }).waitFor()
+  assert.equal(await retryReturns.count(), 0)
+  assert.deepEqual(returnRequests.splice(0), [[dailyB]])
+  watchReturnOverrides.clear()
+  console.log('✓ 观察池未复权收盘、缺口、延迟、按条重试与盘中等待')
+
+  const wakeA = 'wake-600519', wakeB = 'wake-000001'
+  pools.alice = [
+    { ...one, id: wakeA, entrySignalDate: '2026-09-10', status: 'triggered', triggeredSignalDate: '2026-09-14' },
+    { ...two, id: wakeB, entrySignalDate: '2026-09-14', status: 'watching', triggeredSignalDate: null },
+  ]
+  watchReturnOverrides.set(wakeB, { returnPercent: null, reason: '待今日收盘' })
+  await page.clock.setSystemTime(new Date('2026-09-15T06:50:00Z'))
+  await page.reload()
+  await secondDaily.getByText('待今日收盘', { exact: true }).waitFor()
+  assert.deepEqual(returnRequests.splice(0), [[wakeA, wakeB]])
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value: true })
+    document.dispatchEvent(new Event('visibilitychange'))
+  })
+  watchReturnOverrides.set(wakeB, { dailyState: 'cached', exitPriceDate: '2026-09-15' })
+  await page.clock.fastForward(26 * 60 * 1000)
+  assert.deepEqual(returnRequests.splice(0), [], '隐藏的观察池不会在采集后请求涨幅')
+  await page.evaluate(() => {
+    delete document.hidden
+    document.dispatchEvent(new Event('visibilitychange'))
+  })
+  await secondDaily.getByText('腾讯备用 · 已缓存', { exact: true }).waitFor()
+  assert.deepEqual(returnRequests.splice(0), [[wakeB]], '页面重新可见时只更新待收盘的条目')
+  await page.clock.fastForward(120 * 60 * 1000)
+  assert.deepEqual(returnRequests.splice(0), [], '当日已有有效前复权涨幅时不再重查')
+  watchReturnOverrides.clear()
+  await page.clock.setSystemTime(new Date(priorTime))
+  console.log('✓ 采集后可见页面补查、隐藏暂停、已完成前复权数据免重查')
 
   const sortRows = [
     ['600001', '等待', null, '待次日开盘'],

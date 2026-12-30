@@ -3,13 +3,27 @@ import { sortSignalRows, nextSignalSort, signalSortOrder, type SignalSort } from
 import { sortWatchlistRows } from '../src/lib/watchlist-sort.ts'
 import type { AssistantAgent, AssistantStreamEvent, StockPerformance, StockSectors, StockSignalStatus, TableSortOrder, WatchItem, WatchlistReturn } from '../src/types.ts'
 import assert from 'node:assert/strict'
-import { chinaToday, validDate, isRecentScanDate, parseCodes, safeRedirect, describeStockInterval, signalLabel } from '../src/lib/domain.ts'
+import { chinaToday, validDate, isRecentScanDate, parseCodes, safeRedirect, describeStockInterval, signalLabel, quoteSourceLabel } from '../src/lib/domain.ts'
 import { createSseDecoder } from '../src/lib/sse.ts'
 import { parseAssistantMarkdown } from '../src/lib/assistant-markdown.ts'
 import { resolveBoundAgent } from '../src/lib/assistant-storage.ts'
 import { applyAssistantStreamEvent, createAssistantTurn, finishAssistantTurn, isAssistantTurnComplete, splitAssistantTurnBlocks } from '../src/lib/assistant-events.ts'
-import { chartData, intervalFromStorage, marketWindow, shanghaiTime, tradingNotice } from '../src/lib/intraday.ts'
+import { chartData, intervalFromStorage, marketWindow, nextWatchlistCheck, shanghaiTime, tradingNotice } from '../src/lib/intraday.ts'
 import type { IntradayQuote } from '../src/types.ts'
+
+test('观察池分时收盘和前复权日线的来源明确区分', () => {
+  assert.equal(quoteSourceLabel('eastmoney-trends'), '分时收盘')
+  assert.equal(quoteSourceLabel('eastmoney'), '东方财富')
+  assert.equal(quoteSourceLabel('ths'), '同花顺备用')
+})
+
+test('观察池仅在上海开盘与两次收盘采集后检查，跳过周末和已知休市日', () => {
+  const timestamp = (s: string) => Date.parse(s + ':00+08:00')
+  assert.equal(nextWatchlistCheck(timestamp('2026-12-30T09:29')), timestamp('2026-12-30T09:30'))
+  assert.equal(nextWatchlistCheck(timestamp('2026-12-30T09:30')), timestamp('2026-12-30T15:15'))
+  assert.equal(nextWatchlistCheck(timestamp('2026-12-30T15:15')), timestamp('2026-12-30T17:15'))
+  assert.equal(nextWatchlistCheck(timestamp('2026-12-31T17:15')), timestamp('2027-01-04T09:30'))
+})
 
 test('分时刷新间隔只接受 5、10、30 秒，无效设置回退到 10 秒', () => {
   for (const seconds of [5, 10, 30]) assert.equal(intervalFromStorage(String(seconds)), seconds)
