@@ -248,15 +248,15 @@ test('观察池所有顺序都把待次日开盘放在末尾，数值排序区�
 test('SSE 解码器支持跨 chunk 分片、CRLF 多行 data、DONE 忽略及异常 JSON 拒绝', () => {
   const events: AssistantStreamEvent[] = []
   const decoder = createSseDecoder((event) => events.push(event))
-  decoder.push('event: text_delta\r\ndata: {"text":"你')
-  decoder.push('好"}\r\n\r\nevent: message_end\ndata: {"content":\ndata: "你好"}\n\ndata: [DONE]\n\n')
+  decoder.push('event: text.delta\r\ndata: {"text":"你')
+  decoder.push('好"}\r\n\r\nevent: model.completed\ndata: {"content":\ndata: "你好"}\n\ndata: [DONE]\n\n')
   decoder.finish()
   assert.deepEqual(events, [
-    { event: 'text_delta', data: { text: '你好' } },
-    { event: 'message_end', data: { content: '你好' } },
+    { event: 'text.delta', data: { text: '你好' } },
+    { event: 'model.completed', data: { content: '你好' } },
   ])
   const badDecoder = createSseDecoder(() => {})
-  assert.throws(() => badDecoder.push('event: text_delta\ndata: {invalid}\n\n'), /无法解析/)
+  assert.throws(() => badDecoder.push('event: text.delta\ndata: {invalid}\n\n'), /无法解析/)
 })
 
 test('助手 Markdown 解析支持表格、列表、代码并拦截危险 HTML 与非 http 链接', () => {
@@ -311,17 +311,17 @@ test('一对一 Agent 绑定解析绝不自动选中首个或回退其他 Agent'
 
 test('助手流式回合分离工具调用前旁白与最终正文，并在 error 事件时抛出错误', () => {
   const turn = createAssistantTurn('t1', 100)
-  applyAssistantStreamEvent(turn, { event: 'message_start', data: {} }, 100)
-  applyAssistantStreamEvent(turn, { event: 'text_delta', data: { text: '先查一下最新公告。' } }, 110)
-  assert.equal(isAssistantTurnComplete(turn), false, '未收到 message_end 时不得判定为完成')
-  applyAssistantStreamEvent(turn, { event: 'tool_use', data: { id: 'c1', name: 'web_search', args: { query: '600519' } } }, 120)
+  applyAssistantStreamEvent(turn, { event: 'model.started', data: {} }, 100)
+  applyAssistantStreamEvent(turn, { event: 'text.delta', data: { text: '先查一下最新公告。' } }, 110)
+  assert.equal(isAssistantTurnComplete(turn), false, '未收到 model.completed 时不得判定为完成')
+  applyAssistantStreamEvent(turn, { event: 'tool.started', data: { callId: 'c1', name: 'web_search', args: { query: '600519' } } }, 120)
   assert.equal(isAssistantTurnComplete(turn), false, '存在运行中工具时不得判定为完成')
-  applyAssistantStreamEvent(turn, { event: 'tool_result', data: { callId: 'c1', content: 'ok', isError: false } }, 180)
-  applyAssistantStreamEvent(turn, { event: 'message_end', data: { content: '过渡文本', toolCalls: [{ id: 'c1', name: 'web_search', args: {} }] } }, 185)
+  applyAssistantStreamEvent(turn, { event: 'tool.completed', data: { callId: 'c1', content: 'ok', isError: false } }, 180)
+  applyAssistantStreamEvent(turn, { event: 'model.completed', data: { content: '过渡文本', toolCalls: [{ id: 'c1', name: 'web_search', args: {} }] } }, 185)
   assert.equal(isAssistantTurnComplete(turn), false, '含 toolCalls 的过渡轮不得判定为完成')
-  applyAssistantStreamEvent(turn, { event: 'message_start', data: {} }, 190)
-  applyAssistantStreamEvent(turn, { event: 'text_delta', data: { text: '最终结论：量价配合。' } }, 210)
-  applyAssistantStreamEvent(turn, { event: 'message_end', data: { content: '最终结论：量价配合。' } }, 220)
+  applyAssistantStreamEvent(turn, { event: 'model.started', data: {} }, 190)
+  applyAssistantStreamEvent(turn, { event: 'text.delta', data: { text: '最终结论：量价配合。' } }, 210)
+  applyAssistantStreamEvent(turn, { event: 'model.completed', data: { content: '最终结论：量价配合。' } }, 220)
   assert.equal(isAssistantTurnComplete(turn), true, '最终轮结束且无运行中工具才判定为完成')
   finishAssistantTurn(turn, 'done', 230)
   const sections = splitAssistantTurnBlocks(turn)

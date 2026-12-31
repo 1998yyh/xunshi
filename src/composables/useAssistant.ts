@@ -15,6 +15,7 @@ import {
 } from '../lib/assistant-storage'
 import { chinaToday, validDate } from '../lib/domain'
 import { ApiError } from '../lib/http'
+import { acceptanceUnknown, readCommittedTurn, TaskStream, terminal, type TaskFrame, type TaskRef } from '../lib/task-stream'
 import { session } from '../lib/session'
 import type {
   AssistantAgent,
@@ -61,6 +62,10 @@ let agentRequestSeq = 0
 let agentController: AbortController | null = null
 let streamController: AbortController | null = null
 let runSeq = 0
+let activeTask: TaskStream | undefined
+type SendIntent = { conversationId: string; text: string; key: string }
+let reconnect: SendIntent | TaskRef | undefined
+let disconnected: TaskStream | undefined
 
 function abortAgents() {
   agentRequestSeq++
@@ -71,6 +76,9 @@ function abortAgents() {
 
 function abortStream() {
   runSeq++
+  const pending = activeTask ?? disconnected
+  activeTask = disconnected = undefined
+  if (pending) void pending.cancel().catch(() => { /* 已切换会话，迟到结果不得回填。 */ })
   streamController?.abort()
   streamController = null
   streaming.value = false
@@ -78,6 +86,7 @@ function abortStream() {
 
 function resetConversationState() {
   abortStream()
+  reconnect = undefined
   conversationId.value = ''
   conversationStock.value = null
   messages.value = []
@@ -365,8 +374,28 @@ function switchToPageStock() {
   startNewChat(auto)
 }
 
-function stop() {
+export async function stopAssistantForLogout() {
+  const pending = activeTask ?? disconnected
+  if (!pending) { abortStream(); return }
+  // 退出请求使原 Cookie 失效，先用原身份取消。网络故障不能阻塞用户退出。
+  await Promise.race([
+    pending.cancel().catch(() => undefined),
+    new Promise(resolve => setTimeout(resolve, 1500)),
+  ])
+  abortStream()
+}
+
+async function stop() {
   if (!streaming.value) return
+  if (activeTask) {
+    const pending = activeTask
+    try {
+      await pending.cancel()
+    } catch {
+      if (pending === activeTask) error.value = '未能确认停止，任务可能仍在执行，请重试。'
+    }
+    return
+  }
   abortStream()
   const next = [...messages.value]
   const last = next[next.length - 1]
@@ -404,12 +433,17 @@ async function send(promptOverride?: string) {
     return
   }
 
+  const retry = promptOverride !== undefined ? reconnect : undefined
+  if (!retry && (disconnected || reconnect)) {
+    composerError.value = '上一条回复尚未确认，请先重试连接或开启新对话。'
+    return
+  }
   const baseStock = hasMessages.value ? conversationStock.value : linkedStock.value
   const currentStock = !contextPromptSent ? resolveFreshStock(baseStock) : baseStock
   const shouldIncludeContext = !contextPromptSent && Boolean(currentStock)
   const prefix = buildContextPrefix(currentStock, shouldIncludeContext)
   const maxPromptLength = Math.max(0, MAX_MESSAGE_LENGTH - prefix.length)
-  if (raw.length > maxPromptLength) {
+  if (!retry && raw.length > maxPromptLength) {
     if (promptOverride !== undefined && !draft.value.trim()) {
       draft.value = raw
     }
@@ -465,13 +499,21 @@ async function send(promptOverride?: string) {
     messages.value = nextMessages
   }
 
+  disconnected = undefined
+  reconnect = undefined
   abortStream()
   const seq = runSeq
   const revision = session.revision
   const controller = new AbortController()
   streamController = controller
   streaming.value = true
-  let stage: 'create' | 'stream' = 'create'
+  let stage: 'create' | 'submit' | 'subscribe' = 'create'
+  let input: SendIntent | TaskRef | undefined
+  const current = () => revision === session.revision && session.user?.id === user.id
+  const visible = () => current() && seq === runSeq && !controller.signal.aborted
+  const receive = (event: TaskFrame) => {
+    if (visible()) patchAssistant(turn => applyAssistantStreamEvent(turn, event))
+  }
 
   try {
     let activeConversationId = conversationId.value
@@ -489,25 +531,32 @@ async function send(promptOverride?: string) {
       conversationId.value = created.id
     }
 
-    stage = 'stream'
-
-    await assistantApi.streamMessage(
-      activeConversationId,
-      outgoing,
-      (event) => {
-        if (seq !== runSeq || revision !== session.revision || controller.signal.aborted) return
-        patchAssistant((draftTurn) => {
-          applyAssistantStreamEvent(draftTurn, event, Date.now())
-        })
-      },
-      controller.signal,
-    )
-
-    if (seq !== runSeq || revision !== session.revision || controller.signal.aborted) return
-    const finishedMsg = messages.value.find((item) => item.id === assistantMsgId)
-    if (!finishedMsg?.turn || !isAssistantTurnComplete(finishedMsg.turn)) {
-      throw new Error('连接意外中断，回复尚未完成，请重试。')
+    stage = 'submit'
+    input = retry ?? { conversationId: activeConversationId, text: outgoing, key: crypto.randomUUID() }
+    const stream = new TaskStream(assistantApi, input, current, task => {
+      if (!visible()) return
+      stage = 'subscribe'
+      error.value = task.status === 'waiting_reconciliation' ? '正在核对工具执行结果，请勿重复提交。'
+        : task.status === 'paused' ? '此任务已暂停，可在管理端恢复或在此停止。' : ''
+    })
+    activeTask = stream
+    const result = await stream.follow(controller.signal, receive)
+    if (!visible()) return
+    if (result.status === 'cancelled') {
+      patchAssistant(turn => finishAssistantTurn(turn, 'stopped'))
+      error.value = result.hasUnresolvedOperations ? '任务已停止，已发出的工具操作仍待核对。' : ''
+      return
     }
+    if (result.status === 'failed') throw new Error(result.lastErrorMessage || '回复生成失败，请稍后重试')
+    const isComplete = () => {
+      const finalTurn = messages.value.find(item => item.id === assistantMsgId)?.turn
+      return finalTurn && isAssistantTurnComplete(finalTurn)
+    }
+    if (stream.needsHistory || !isComplete()) {
+      await readCommittedTurn(assistantApi, activeConversationId, result, controller.signal, receive)
+      if (!visible()) return
+    }
+    if (!isComplete()) throw new Error('任务已完成，暂未读取到完整回复，请重试。')
     if (shouldIncludeContext) contextPromptSent = true
     patchAssistant((draftTurn) => {
       finishAssistantTurn(draftTurn, 'done', Date.now())
@@ -516,15 +565,36 @@ async function send(promptOverride?: string) {
     if (revision !== session.revision) return
     if (seq !== runSeq || (cause instanceof Error && cause.name === 'AbortError')) return
     const status = cause instanceof ApiError ? cause.status : 0
+    const task = activeTask?.task
+    // 受理响应丢失时复用提交键。已受理后只重新订阅或读取消息，不重新生成。
+    if (task && status !== 404 && task.status !== 'failed' && task.status !== 'cancelled') {
+      reconnect = task
+      if (!terminal(task)) disconnected = activeTask
+    } else if (!task && input && acceptanceUnknown(cause)) {
+      reconnect = input
+    }
 
-    // 创建会话返回 404/410 或流式发消息返回 410：明确属于 Agent 失效
-    if ((stage === 'create' && (status === 404 || status === 410)) || (stage === 'stream' && status === 410)) {
+    // 创建会话返回 404/410 或受理任务返回 410：明确属于 Agent 失效
+    if ((stage === 'create' && (status === 404 || status === 410)) || (stage === 'submit' && !task && status === 410)) {
       handleAgentUnavailable(usedAgent.id, raw)
       return
     }
 
-    // 流式发消息返回 404：先核查 Agent 是否仍启用，区分「Agent 被删除」与「仅会话不存在」
-    if (stage === 'stream' && status === 404) {
+    // 已受理的任务消失时，先只读核对原会话是否已有完整结果，不能重连失效任务或自动重发。
+    if (status === 404 && (task || stage === 'submit')) {
+      if (task) {
+        reconnect = disconnected = undefined
+        try {
+          await readCommittedTurn(assistantApi, conversationId.value, task, controller.signal, receive)
+          if (!visible()) return
+          if (shouldIncludeContext) contextPromptSent = true
+          patchAssistant(turn => finishAssistantTurn(turn, 'done', Date.now()))
+          error.value = ''
+          return
+        } catch {
+          if (!visible()) return
+        }
+      }
       conversationId.value = ''
       contextPromptSent = false
       let stillActive = true
@@ -537,13 +607,17 @@ async function send(promptOverride?: string) {
       } catch {
         // 核查失败时保守按会话失效处理，不误判为 Agent 停用
       }
+      if (!visible()) return
       if (!stillActive) {
         handleAgentUnavailable(usedAgent.id, raw)
         return
       }
-      const sessionMissingMsg = '当前会话已不存在，点击重试将开启新会话。'
-      lastFailedPrompt.value = raw
-      error.value = sessionMissingMsg
+      const sessionMissingMsg = task
+        ? '原任务已无法读取，已提交的操作可能已生效，请先核对结果。下一条消息将开启新会话。'
+        : '当前会话已不存在，点击重试将开启新会话。'
+      if (task && !draft.value.trim()) draft.value = raw
+      lastFailedPrompt.value = task ? '' : raw
+      error.value = task ? '' : sessionMissingMsg
       patchAssistant((draftTurn) => {
         finishAssistantTurn(draftTurn, 'failed', Date.now(), sessionMissingMsg)
       })
@@ -551,14 +625,17 @@ async function send(promptOverride?: string) {
     }
 
     const msg = cause instanceof Error ? cause.message : '回复生成失败，请稍后重试'
-    lastFailedPrompt.value = raw
+    // 已终止的轮次仍有外部写待核实时，禁止从错误卡片再次提交同一问题。
+    const needsReview = task?.status === 'failed' && task.hasUnresolvedOperations
+    lastFailedPrompt.value = needsReview ? '' : raw
     patchAssistant((draftTurn) => {
       finishAssistantTurn(draftTurn, 'failed', Date.now(), msg)
     })
-    error.value = msg
+    error.value = needsReview ? '' : msg
   } finally {
     if (seq === runSeq) {
       streaming.value = false
+      activeTask = undefined
       streamController = null
     }
   }
@@ -578,7 +655,7 @@ async function retryLast() {
       next.pop()
     }
     messages.value = next
-    if (!messages.value.length) {
+    if (!messages.value.length && !reconnect) {
       contextPromptSent = false
       conversationStock.value = null
     }
@@ -614,7 +691,7 @@ export function useAssistant() {
     draft,
     streaming,
     error,
-    composerError,
+    composerError: computed(() => composerError.value || (lastFailedPrompt.value ? '' : error.value)),
     lastFailedPrompt,
     openPanel,
     closePanel,

@@ -64,27 +64,41 @@ export function applyAssistantStreamEvent(
   now = Date.now(),
 ): void {
   switch (event) {
-    case 'message_start':
+    case 'task.reset':
+      turn.blocks = []
+      turn.textIndex = turn.reasoningIndex = turn.roundStart = undefined
+      turn.roundEnded = false
+      break
+    case 'draft.clear':
+      turn.blocks.splice(turn.roundStart ?? turn.blocks.length)
+      turn.textIndex = turn.reasoningIndex = undefined
+      turn.roundEnded = false
+      break
+    case 'draft.snapshot':
+      if (data.reasoning || turn.reasoningIndex !== undefined) getTextBlock(turn, 'reasoning').content = asText(data.reasoning)
+      if (data.text || turn.textIndex !== undefined) getTextBlock(turn, 'text').content = asText(data.text)
+      break
+    case 'model.started':
       turn.roundStart = turn.blocks.length
       turn.textIndex = undefined
       turn.reasoningIndex = undefined
       turn.roundEnded = false
       break
-    case 'text_delta':
+    case 'text.delta':
       getTextBlock(turn, 'text').content += asText(data.text)
       break
-    case 'reasoning_delta':
+    case 'reasoning.delta':
       getTextBlock(turn, 'reasoning').content += asText(data.text)
       break
-    case 'tool_use': {
-      if (typeof data.id !== 'string' || typeof data.name !== 'string' || findRoundTool(turn, data.id)) break
+    case 'tool.started': {
+      if (typeof data.callId !== 'string' || typeof data.name !== 'string' || findRoundTool(turn, data.callId)) break
       const args = data.args && typeof data.args === 'object' && !Array.isArray(data.args)
         ? data.args as Record<string, unknown>
         : {}
       turn.blocks.push({
         kind: 'tool',
         id: `${turn.id}:tool:${turn.blocks.length}`,
-        callId: data.id,
+        callId: data.callId,
         name: data.name,
         args,
         content: '',
@@ -94,22 +108,19 @@ export function applyAssistantStreamEvent(
       turn.roundEnded = false
       break
     }
-    case 'tool_result': {
+    case 'tool.uncertain':
+    case 'tool.completed': {
       const tool = findRoundTool(turn, data.callId)
-      if (tool?.status === 'running') {
+      if (tool?.status === 'running' || (tool?.status === 'interrupted' && event === 'tool.completed')) {
         tool.content = asText(data.content)
-        tool.status = data.isError === true ? 'error' : 'done'
+        tool.status = event === 'tool.uncertain' || data.interrupted === true ? 'interrupted' : data.isError === true ? 'error' : 'done'
         if (tool.startedAt !== undefined) tool.elapsedMs = Math.max(0, now - tool.startedAt)
       }
       break
     }
-    case 'sub_event': {
-      // 子代理事件在轻量窗口中仅忽略不报错，避免污染主回合正文。
-      break
-    }
-    case 'message_end': {
-      if (asText(data.content)) getTextBlock(turn, 'text').content = asText(data.content)
-      if (asText(data.reasoning)) getTextBlock(turn, 'reasoning').content = asText(data.reasoning)
+    case 'model.completed': {
+      if (asText(data.content) || turn.textIndex !== undefined) getTextBlock(turn, 'text').content = asText(data.content)
+      if (asText(data.reasoning) || turn.reasoningIndex !== undefined) getTextBlock(turn, 'reasoning').content = asText(data.reasoning)
       const hasTools = Array.isArray(data.toolCalls) && data.toolCalls.length > 0
       if (hasTools && turn.textIndex !== undefined) {
         getTextBlock(turn, 'text').interim = true

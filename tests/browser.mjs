@@ -43,7 +43,10 @@ try {
   let activeAssistantAgents = assistantAgentFixtures
   let assistantListCalls = 0
   let assistantMessageStatus = 200
-  let assistantTruncateStream = false
+  let assistantMode = 'normal'
+  const taskKeys = new Map(), taskViews = new Map(), cancellations = [], subscriptionCursors = []
+  let releaseTask
+  const taskApproval = new Promise(resolve => { releaseTask = resolve })
   const assistantCreatePayloads = []
   const assistantMessagePayloads = []
   let assistantConvSeq = 0
@@ -174,28 +177,88 @@ try {
       const id = `conv-${++assistantConvSeq}`
       return reply({ id, conversationId: id, context: payload.context, evidence: { available: true } }, 201)
     }
-    if (/^\/stock-research\/conversations\/[^/]+\/messages$/.test(path) && method === 'POST') {
-      const payload = req.postDataJSON()
-      assistantMessagePayloads.push({ path, content: payload.content })
+    if (path === '/agent/v2/tasks' && method === 'POST') {
+      const payload = req.postDataJSON(), key = req.headers()['idempotency-key']
+      assert.equal(req.headers()['x-tuanzi-csrf'], 'fixture-csrf')
+      assert.ok(key && !taskKeys.has(key))
+      assert.equal(payload.mode, 'turn')
+      assert.match(payload.conversationId, /^conv-/)
+      assistantMessagePayloads.push({ path, content: payload.input.text, key })
       if (assistantMessageStatus === 410) return reply({ message: '该 Agent 已停用' }, 410)
       if (assistantMessageStatus === 404) return reply({ message: '会话不存在' }, 404)
-      if (assistantTruncateStream) {
-        return route.fulfill({
-          status: 200,
-          contentType: 'text/event-stream; charset=utf-8',
-          body: 'event: message_start\ndata: {}\n\nevent: text_delta\ndata: {"text":"先说到这里"}\n\n',
-        })
+      const taskId = 'task-' + assistantMessagePayloads.length
+      const view = { taskId, conversationId: payload.conversationId, status: 'pending', version: '1' }
+      taskKeys.set(key, taskId)
+      taskViews.set(taskId, { ...view, mode: assistantMode, text: payload.input.text })
+      if (assistantMode === 'delay') await taskApproval
+      return reply(view, 202)
+    }
+    if (path.startsWith('/agent/v2/tasks/')) {
+      const [, , , , taskId, action] = path.split('/')
+      const task = taskViews.get(taskId)
+      assert.ok(task)
+      if (action === 'cancel') {
+        assert.equal(method, 'POST')
+        assert.equal(req.headers()['x-tuanzi-csrf'], 'fixture-csrf')
+        assert.ok(req.headers()['idempotency-key'] && !taskKeys.has(req.headers()['idempotency-key']))
+        if (req.postDataJSON().expectedVersion !== task.version) return reply({ code: 'VERSION_CONFLICT', task }, 409)
+        assert.equal(req.postDataJSON().expectedVersion, task.version)
+        cancellations.push(taskId)
+        Object.assign(task, { status: 'cancelled', version: '3', currentRunId: null })
+        return reply(task)
       }
-      const sse = [
-        'event: message_start\ndata: {}\n\n',
-        'event: text_delta\ndata: {"text":"先联网检索近期公告。"}\n\n',
-        'event: tool_use\ndata: {"id":"call-1","name":"web_search","args":{"query":"600519 成交量"}}\n\n',
-        'event: tool_result\ndata: {"callId":"call-1","content":"retrieved","isError":false}\n\n',
-        'event: message_start\ndata: {}\n\n',
-        'event: text_delta\ndata: {"text":"近两个交易日量价回升：\\n\\n| 日期 | 收盘价 | 成交量 |\\n| --- | --- | --- |\\n| 09-09 | 12.20 | 825 万股 |\\n| 09-10 | 12.47 | 920 万股 |\\n\\n参考 [示例来源](https://example.com/report)"}\n\n',
-        'event: message_end\ndata: {"content":"近两个交易日量价回升：\\n\\n| 日期 | 收盘价 | 成交量 |\\n| --- | --- | --- |\\n| 09-09 | 12.20 | 825 万股 |\\n| 09-10 | 12.47 | 920 万股 |\\n\\n参考 [示例来源](https://example.com/report)"}\n\n',
-      ].join('')
-      return route.fulfill({ status: 200, contentType: 'text/event-stream; charset=utf-8', body: sse })
+      assert.equal(method, 'GET')
+      assert.equal(req.headers()['x-tuanzi-session-touch'], 'false')
+      if (!action) return reply(task)
+      assert.equal(action, 'events')
+      assert.notEqual(task.mode, 'delay', '受理前点击停止时不应额外创建订阅')
+      const after = Number(req.headers()['last-event-id'] ?? 0)
+      subscriptionCursors.push([taskId, after])
+      if (task.mode === 'deleted' || task.mode === 'archived') return reply({ message: '任务不存在' }, 404)
+      const runId = 'run-' + taskId
+      Object.assign(task, { status: 'running', currentRunId: runId, version: '2' })
+      const frames = []
+      const frame = (type, data, seq) => frames.push((seq ? 'id: ' + seq + '\n' : '') + 'event: ' + type + '\ndata: ' + JSON.stringify(data) + '\n\n')
+      const persisted = (seq, type, payload, extra = {}) => {
+        if (seq > after) frame(type, { kind: 'persisted', type, taskId, runId, version: String(task.version), sequence: String(seq), payload, ...extra }, seq)
+      }
+      if (task.mode === 'settled') {
+        Object.assign(task, { status: 'completed', currentRunId: null, version: '3', resultMessageId: 'answer', resultSummary: '截断的回答' })
+      }
+      frame('task.snapshot', { task, cursor: '2', cursorReset: false })
+      if (task.mode !== 'settled') {
+        persisted(1, 'task.created', { status: 'pending' }, { version: '1' })
+        persisted(2, 'task.claimed', { runId })
+        const draft = { kind: 'ephemeral', taskId, runId, stepId: 's1', attemptId: 'a1', chunkSeq: 1, payload: { text: '先联网', lastChunkSeq: 1 } }
+        frame('draft.snapshot', draft)
+        if (task.mode === 'manual') {
+          task.version = '3'
+          persisted(3, 'task.failed', { message: '已停止自动核对，请核实原操作。', hasUnresolvedOperations: true })
+        } else if (task.mode === 'failed') {
+          task.version = '3'
+          persisted(3, 'task.failed', { message: '隔离测试：模型未完成' })
+        } else if (task.mode !== 'hold' && (task.mode !== 'disconnect' || after)) {
+          frame('text.delta', { ...draft, chunkSeq: 2, payload: { text: '检索近期公告。' } })
+          const tool = { id: 'call-1', name: 'web_search', args: { query: '600519 成交量' } }
+          const answer = '近两个交易日量价回升：\n\n| 日期 | 收盘价 | 成交量 |\n| --- | --- | --- |\n| 09-09 | 12.20 | 825 万股 |\n| 09-10 | 12.47 | 920 万股 |\n\n参考 [示例来源](https://example.com/report)'
+          persisted(3, 'model.completed', { content: '先联网检索近期公告。', toolCalls: [tool] }, { stepId: 's1', attemptId: 'a1' })
+          persisted(4, 'tool.started', { ...tool, callId: tool.id })
+          persisted(5, 'tool.completed', { callId: tool.id, content: 'retrieved', isError: false })
+          persisted(6, 'model.completed', { content: answer }, { stepId: 's2', attemptId: 'a2' })
+          task.version = '3'
+          persisted(7, 'task.completed', { messageId: 'answer' })
+        }
+      }
+      return route.fulfill({ contentType: 'text/event-stream; charset=utf-8', body: frames.join('') })
+    }
+    if (/^\/conversations\/[^/]+\/messages$/.test(path) && method === 'GET') {
+      const taskId = url.searchParams.get('taskId'), task = taskViews.get(taskId)
+      assert.equal(path, '/conversations/' + task.conversationId + '/messages')
+      if (task.mode === 'deleted') return reply({ message: '会话已删除' }, 404)
+      return reply({ items: [
+        { taskId, id: 'answer', role: 'assistant', content: '终态重连全文' + '。'.repeat(4096) + '完整回答的最后一行' },
+        { taskId, id: 'question', role: 'user', content: task.text },
+      ], totalPages: 1 })
     }
     if (path === '/stock-signals/dates') return reply(historyEntries)
     if (path === '/stock-market/intraday') return reply({ code: url.searchParams.get('code'), quote: null, issue: 'unavailable', retryAfterSeconds: 10 })
@@ -1166,20 +1229,64 @@ try {
   await page.waitForFunction(() => document.querySelectorAll('.assistant-answer').length >= 2)
   assert.equal(assistantCreatePayloads.length, createsBeforeMissing + 1, '会话 404 重试后自动新建会话')
 
-  // P2-1 & P2-2：首轮 SSE 意外中断应标记失败并提供重试，且后续直接发新问题仍保留页面股票上下文
-  await page.getByRole('button', { name: '新对话' }).click()
-  assistantTruncateStream = true
-  await page.getByLabel('输入你的问题').fill('首轮中断测试')
-  await page.getByRole('button', { name: '发送消息' }).click()
-  await page.getByText('连接意外中断，回复尚未完成，请重试。').waitFor()
-  await page.getByRole('button', { name: '重试' }).waitFor()
-  assistantTruncateStream = false
-  const messagesBeforeFollowup = assistantMessagePayloads.length
-  await page.getByLabel('输入你的问题').fill('中断后直接发送的新问题')
-  await page.getByRole('button', { name: '发送消息' }).click()
+  const sendAssistant = async text => {
+    await page.getByLabel('输入你的问题').fill(text)
+    await page.getByRole('button', { name: '发送消息' }).click()
+  }
+  const newAssistantChat = () => page.getByRole('button', { name: '新对话' }).click()
+  await newAssistantChat()
+  assistantMode = 'disconnect'
+  const submittedBeforeReconnect = assistantMessagePayloads.length
+  await sendAssistant('首轮中断测试')
   await page.getByText('920 万股').waitFor()
-  assert.equal(assistantMessagePayloads.length, messagesBeforeFollowup + 1)
+  assert.equal(assistantMessagePayloads.length, submittedBeforeReconnect + 1)
+  assert.deepEqual(subscriptionCursors.slice(-2).map(([, cursor]) => cursor), [0, 2])
+  assert.equal(await page.locator('.assistant-answer').count(), 1)
+  assert.match(assistantMessagePayloads.at(-1).content, /B 信号日：2026-08-26/)
+  assistantMode = 'settled'
+  await sendAssistant('快速完成的后续问题')
+  await page.getByText(/完整回答的最后一行/).waitFor()
+  assert.doesNotMatch(assistantMessagePayloads.at(-1).content, /B 信号日/)
+  await newAssistantChat()
+  assistantMode = 'deleted'
+  const beforeDeleted = [assistantMessagePayloads.length, subscriptionCursors.length, assistantCreatePayloads.length]
+  await sendAssistant('任务在受理后已被删除')
+  await page.getByText(/原任务已无法读取/).waitFor()
+  assert.equal(await page.getByLabel('输入你的问题').inputValue(), '任务在受理后已被删除')
+  assert.equal(await page.getByRole('button', { name: '重试', exact: true }).count(), 0)
+  assert.equal(assistantMessagePayloads.length, beforeDeleted[0] + 1)
+  assert.equal(subscriptionCursors.length, beforeDeleted[1] + 1)
+  assistantMode = 'archived'
+  await sendAssistant('另一个问题')
+  await page.getByText(/完整回答的最后一行/).waitFor()
+  assert.equal(assistantCreatePayloads.length, beforeDeleted[2] + 2, '已删除的会话不能继续提交')
+  assert.equal(assistantMessagePayloads.length, beforeDeleted[0] + 2, '任务消失但历史完整时直接展示历史')
+  assert.notEqual(subscriptionCursors.at(-2)[0], subscriptionCursors.at(-1)[0])
+  await newAssistantChat()
+  assistantMode = 'manual'
+  await sendAssistant('有未决操作的请求')
+  await page.getByText('已停止自动核对，请核实原操作。').waitFor()
+  assert.equal(await page.getByRole('button', { name: '重试', exact: true }).count(), 0, '人工核对时不提供重复提交入口')
+  await newAssistantChat()
+  assistantMode = 'failed'
+  await sendAssistant('首轮失败测试')
+  await page.getByText('隔离测试：模型未完成').waitFor()
+  await page.getByRole('button', { name: '重试' }).waitFor()
+  assistantMode = 'normal'
+  await sendAssistant('失败后直接发送的新问题')
+  await page.getByText('920 万股').waitFor()
   assert.match(assistantMessagePayloads.at(-1).content, /B 信号日：2026-08-26/, '首轮失败后下一轮仍携带 B 信号日上下文')
+
+  await newAssistantChat()
+  assistantMode = 'delay'
+  const creating = page.waitForRequest('**/api/agent/v2/tasks')
+  await sendAssistant('受理响应迟到')
+  await creating
+  await page.getByRole('button', { name: '停止生成' }).click()
+  releaseTask()
+  await page.getByText('已停止生成').waitFor()
+  assert.equal(cancellations.length, 1, '受理结果迟到后仍按任务 ID 取消一次')
+  assistantMode = 'normal'
 
   // P2-4：在个股页显式选择自由提问（取消关联），切换绑定 Agent 后仍保持未关联
   await page.getByRole('button', { name: '新对话' }).click()
@@ -1247,10 +1354,16 @@ try {
   await page.screenshot({ path: 'results/assistant-real-mobile.png', fullPage: true })
   await page.setViewportSize({ width: 1440, height: 1050 })
 
-  // 退出登录后入口与会话清除
+  // 收起面板不会取消。主动退出在撤销本地登录身份前取消仍在运行的任务。
+  assistantMode = 'hold'
+  await sendAssistant('退出时仍在执行')
+  await page.getByText('先联网', { exact: true }).waitFor()
+  const beforeLogout = cancellations.length
   await page.getByRole('button', { name: '收起助手' }).click()
+  assert.equal(cancellations.length, beforeLogout)
   await page.getByRole('button', { name: '退出', exact: true }).click()
   await page.waitForURL('**/signals')
+  assert.equal(cancellations.length, beforeLogout + 1)
   assert.equal(await page.getByRole('button', { name: '打开 AI 助手' }).count(), 0, '退出后立即隐藏 AI 助手')
   assert.equal(await page.getByRole('button', { name: '打开设置' }).count(), 0, '退出后立即隐藏循势设置')
   console.log('✓ AI 助手（仅管理员可见、独立设置一对一绑定、停用禁止调用不跳选且保留草稿、区分会话 404 与 Agent 410、SSE 中断与上下文保真、状态同步、空关联保留、长度校验、横屏及手机布局）')

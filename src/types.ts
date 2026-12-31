@@ -148,6 +148,7 @@ export interface AssistantMessage {
 }
 
 export interface AssistantStreamEvent {
+  id?: string
   event: string
   data: Record<string, unknown>
 }

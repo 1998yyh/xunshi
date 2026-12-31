@@ -1,7 +1,7 @@
 import { defineConfig, loadEnv } from 'vite'
 import vue from '@vitejs/plugin-vue'
 
-const agentProxyPaths = ['/api/agents', '/api/conversations', '/api/stock-research/conversations']
+const agentProxyPaths = ['/api/agents', '/api/agent/v2', '/api/conversations', '/api/stock-research/conversations']
 
 function isLocalUrl(value: string): boolean {
   try {

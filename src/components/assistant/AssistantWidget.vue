@@ -63,7 +63,7 @@ function handlePickPrompt(prompt: string) {
           v-if="assistant.hasMessages.value"
           :messages="assistant.messages.value"
           :streaming="assistant.streaming.value"
-          :can-retry="assistant.bindingState.value === 'ready'"
+          :can-retry="assistant.bindingState.value === 'ready' && !!assistant.lastFailedPrompt.value"
           @retry="assistant.retryLast"
         />
         <AssistantEmptyState

@@ -11,9 +11,12 @@ export function createSseDecoder(onEvent: (event: AssistantStreamEvent) => void)
   let buffer = ''
 
   function dispatch(frame: string) {
+    if (frame.length > 2_000_000) throw new Error('单条流式事件过大，已停止接收')
     let event = 'message'
+    let id: string | undefined
     const data: string[] = []
     for (const line of frame.split(/\r?\n/)) {
+      if (line.startsWith('id:')) id = line.slice(3).trim()
       if (line.startsWith('event:')) event = line.slice(6).trim()
       if (line.startsWith('data:')) data.push(line.slice(5).replace(/^ /, ''))
     }
@@ -29,7 +32,7 @@ export function createSseDecoder(onEvent: (event: AssistantStreamEvent) => void)
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
       throw new Error('流式事件格式不正确')
     }
-    onEvent({ event, data: payload as Record<string, unknown> })
+    onEvent({ ...(id !== undefined ? { id } : {}), event, data: payload as Record<string, unknown> })
   }
 
   return {
@@ -50,4 +53,17 @@ export function createSseDecoder(onEvent: (event: AssistantStreamEvent) => void)
       buffer = ''
     },
   }
+}
+
+/** 服务端每 15 秒发心跳。只在连续三个周期没有字节时中断本次订阅，由任务层携游标重连。 */
+export function watchStream(signal: AbortSignal, timeout = 45_000) {
+  const idle = new AbortController()
+  let timer: ReturnType<typeof setTimeout>
+  const clear = () => clearTimeout(timer)
+  function touch() {
+    clear()
+    timer = setTimeout(() => idle.abort(new DOMException('订阅心跳超时', 'TimeoutError')), timeout)
+  }
+  touch()
+  return { signal: AbortSignal.any([signal, idle.signal]), touch, clear }
 }

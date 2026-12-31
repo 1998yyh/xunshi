@@ -2,6 +2,22 @@
 
 每个任务的记录包含背景与目标、分支、具体变更及文件、影响范围、验证结果、风险与回退方式；涉及兼容性、迁移或操作步骤时一并说明。按日期倒序维护，同一任务的后续修改更新对应记录。
 
+## 2026-12-31 — 循势悬浮助手的受理重试与任务删除恢复
+
+- 在 `feature/agent-runtime-v2` 上继续 Agent V2 联调。修复受理响应丢失后遇到 HTTP 408 再次创建任务，以及会话删除后反复订阅旧任务、无法提新问题的问题。
+- `src/lib/task-stream.ts` 与 `src/composables/useAssistant.ts` 共用受理结果判定。用户重试同一问题时沿用原键。任务已受理后收到 404，先查已保存的完整回复。若无法确认，保留原问题、清除旧订阅和会话引用，再复核绑定状态。保留暂停意图，避免等待事件覆盖暂停状态。`README.md` 补充操作和发布顺序。
+- `tests/task-stream.test.ts`、`tests/browser.mjs`、`tests/agent-v2-browser.mjs` 覆盖超时同键、已存档回复、删除后新会话和停止。`pnpm test` 的 28 项、`pnpm lint`、`pnpm build`、两种配置的 `pnpm test:browser`（默认和 `TEST_DEPLOYMENT=1`）均通过。相邻 Agent 的跨仓浏览器回归通过，本机 390 像素页面的连续三次请求复用同一键，只产生一次业务写入。使用本机服务和隔离数据，未访问生产账号或调用真实模型。
+- 仅涉及助手。行情、分时和观察池流程不变。前端接口变更、新增依赖、配置与本地数据迁移均不适用。服务端需先完成 Agent 的 `003`、`004` 迁移并支持 V2。原任务不可读时已有写入仍可能生效，用户须先核对。回退需选兼容 V2 的前端版本，保留服务端操作凭据。
+
+## 2026-12-30 — 循势悬浮助手接入 Agent V2
+
+- 在 `feature/agent-runtime-v2` 分支开发。Agent 将退役旧的流式消息写接口。悬浮助手需要保留现有绑定与 B/S 上下文，在短暂断线后恢复当前回复，并让“停止”实际取消已受理的任务。
+- `src/lib/assistant-api.ts`、`src/lib/task-stream.ts`、`src/lib/sse.ts` 与 `src/types.ts` 接入同键创建、订阅游标、任务版本控制和按任务读取完整历史。`src/lib/assistant-events.ts` 按步骤处理临时草稿、工具与定稿。首个响应丢失时复用原键，重连时清除过期草稿。
+- `src/composables/useAssistant.ts`、`useAuth.ts` 在换绑、重置和退出登录时尝试取消原任务，并阻止旧账号的迟到内容回填。`src/components/assistant/AssistantWidget.vue` 对仍有未决写操作的失败任务隐藏重试。绑定停用时保留原选择，只有会话缺失时才允许新建。分时、扫描和观察池接口保持原样。
+- `vite.config.ts` 与 `README.md` 补齐 V2 代理及上线顺序。`package.json` 让测试命令包含 `tests/task-stream.test.ts`，同时更新 `tests/domain.test.ts` 和 `tests/browser.mjs`。`pnpm test` 27 项、`pnpm lint`、`pnpm build`、`pnpm test:browser` 和 `TEST_DEPLOYMENT=1 pnpm test:browser` 均通过。两种浏览器配置都用隔离接口，覆盖横屏、手机、断流、首轮上下文、停止、待核对写入、404 与 410。
+- `tests/agent-v2-browser.mjs` 由相邻 Agent 仓库的 `test/browser/v2-chat.e2e.ts` 启动联测。390 像素页面经测试代理访问本机 Agent，验证首次订阅中断、补读、完成首轮、停止追问、冻结证据复用与未完成消息不入库。外部模型和业务工具使用替身，未触发生产扫描或修改真实观察池。
+- 先同步网关 `/xunshi/api/agent/v2/` 路由，再迁移 Agent 库 `003`、升级 Agent，最后发布管理端与循势。旧写入口返回 `426`，需刷新前端。已受理任务在断网或关闭页面后可能继续，明确停止仍须收到服务端确认。已有 V2 数据后只能回退至兼容 V2 的版本。新增依赖、前端数据迁移和新增环境变量不适用。后续迁移与发布记录见 12 月 31 日条目。
+
 ## 2026-12-30 — 观察池日线缓存与涨幅状态
 
 - 在 `feature/watchlist-daily-cache` 分支开发。分时能显示时，历史日线仍可能中断。观察池需要区分盘中等待、历史缺口和延迟，准确说明可用价格的来源与日期。
