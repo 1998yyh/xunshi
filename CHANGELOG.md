@@ -8,6 +8,7 @@
 - `src/lib/task-stream.ts` 与 `src/composables/useAssistant.ts` 共用受理结果判定。用户重试同一问题时沿用原键。任务已受理后收到 404，先查已保存的完整回复。若无法确认，保留原问题、清除旧订阅和会话引用，再复核绑定状态。保留暂停意图，避免等待事件覆盖暂停状态。`README.md` 补充操作和发布顺序。
 - `tests/task-stream.test.ts`、`tests/browser.mjs`、`tests/agent-v2-browser.mjs` 覆盖超时同键、已存档回复、删除后新会话和停止。`pnpm test` 的 28 项、`pnpm lint`、`pnpm build`、两种配置的 `pnpm test:browser`（默认和 `TEST_DEPLOYMENT=1`）均通过。相邻 Agent 的跨仓浏览器回归通过，本机 390 像素页面的连续三次请求复用同一键，只产生一次业务写入。使用本机服务和隔离数据，未访问生产账号或调用真实模型。
 - 仅涉及助手。行情、分时和观察池流程不变。前端接口变更、新增依赖、配置与本地数据迁移均不适用。服务端需先完成 Agent 的 `003`、`004` 迁移并支持 V2。原任务不可读时已有写入仍可能生效，用户须先核对。回退需选兼容 V2 的前端版本，保留服务端操作凭据。
+- 2026-12-31 已合入并推送 `main`。在 [Agent V2 发布](https://github.com/1998yyh/tuanzii-agent-server/actions/runs/52937867585)和数据库迁移通过后，[循势发布流程](https://github.com/1998yyh/xunshi/actions/runs/52938237359)成功部署 `2ba8665`。公网入口页及 17 个资源文件与服务器发布目录的 SHA-256 全部一致。390 像素宽的 Chromium 打开信号页正常，无横向溢出、脚本异常或资源加载失败。未登录访问循势 V2 任务读写均返回 `401`。未使用真实账号执行对话或操作观察池，已打开的旧页面需刷新。
 
 ## 2026-12-30 — 循势悬浮助手接入 Agent V2
 
